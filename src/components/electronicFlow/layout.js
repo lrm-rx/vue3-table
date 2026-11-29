@@ -198,15 +198,20 @@ export function createFlowLayout(nodes, edges, availableWidth, options = {}) {
   ) + (hasLongEdges ? LONG_EDGE_ROUTE_OFFSET * 2 : 0);
 
   const positionedNodes = columns.flatMap((column, columnIndex) => {
-    const x = columnCount === 1
+    const baseX = columnCount === 1
       ? width / 2
       : HORIZONTAL_PADDING + columnIndex * columnGap;
-    return column.map((node, rowIndex) => ({
-      ...node,
-      x,
-      y: height / 2 + (rowIndex - (column.length - 1) / 2) * ROW_GAP,
-      rank: columnIndex,
-    }));
+    return column.map((node, rowIndex) => {
+      const offsetX = column.length > 1 && Number.isFinite(node.offsetX)
+        ? node.offsetX
+        : 0;
+      return {
+        ...node,
+        x: baseX + offsetX,
+        y: height / 2 + (rowIndex - (column.length - 1) / 2) * ROW_GAP,
+        rank: columnIndex,
+      };
+    });
   });
   const positionedMap = new Map(positionedNodes.map((node) => [node.id, node]));
   const positionedEdges = currentEdges.map((edge) => ({

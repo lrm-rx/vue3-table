@@ -69,6 +69,87 @@ const edges = [
   { source: "manager", target: "archive" },
 ];
 
+const layoutExamples = [
+  {
+    id: "sequence",
+    title: "普通顺序流程",
+    description: "没有分支时，所有节点保持在同一水平主线上。",
+    activeNodeId: "sequence-start",
+    nodes: [
+      { id: "sequence-start", name: "提交申请", status: "completed" },
+      { id: "sequence-review", name: "部门审批", status: "processing" },
+      { id: "sequence-manager", name: "负责人审批", status: "pending" },
+      { id: "sequence-end", name: "流程归档", status: "pending" },
+    ],
+    edges: [
+      { source: "sequence-start", target: "sequence-review" },
+      { source: "sequence-review", target: "sequence-manager" },
+      { source: "sequence-manager", target: "sequence-end" },
+    ],
+  },
+  {
+    id: "single-branch",
+    title: "单子分支水平对称",
+    description: "主分支 offsetX: 32，子分支 offsetX: -32，围绕层级中心左右对称。",
+    activeNodeId: "single-start",
+    nodes: [
+      { id: "single-start", name: "提交申请", status: "completed" },
+      { id: "single-main", name: "主分支", status: "processing", offsetX: 32 },
+      { id: "single-child", name: "子分支", status: "pending", offsetX: -32 },
+      { id: "single-merge", name: "汇合节点", status: "pending" },
+    ],
+    edges: [
+      { source: "single-start", target: "single-main", main: true },
+      { source: "single-start", target: "single-child" },
+      { source: "single-main", target: "single-merge" },
+      { source: "single-child", target: "single-merge" },
+    ],
+  },
+  {
+    id: "staggered",
+    title: "同层多分支受控错位",
+    description: "三个同层节点分别设置 offsetX: -32 / 0 / 32，不再位于同一垂直线上。",
+    activeNodeId: "staggered-start",
+    nodes: [
+      { id: "staggered-start", name: "分支起点", status: "completed" },
+      { id: "staggered-a", name: "分支 A", status: "processing", offsetX: -32 },
+      { id: "staggered-b", name: "主分支 B", status: "pending", offsetX: 0 },
+      { id: "staggered-c", name: "分支 C", status: "rejected", offsetX: 32 },
+      { id: "staggered-merge", name: "汇合节点", status: "pending" },
+    ],
+    edges: [
+      { source: "staggered-start", target: "staggered-a" },
+      { source: "staggered-start", target: "staggered-b", main: true },
+      { source: "staggered-start", target: "staggered-c" },
+      { source: "staggered-a", target: "staggered-merge" },
+      { source: "staggered-b", target: "staggered-merge" },
+      { source: "staggered-c", target: "staggered-merge" },
+    ],
+  },
+  {
+    id: "cross-level",
+    title: "跨层分支与错位",
+    description: "同层节点错位显示，跨层长线自动从中间节点上方或下方绕行。",
+    activeNodeId: "cross-start",
+    wide: true,
+    nodes: [
+      { id: "cross-start", name: "分支起点", status: "completed" },
+      { id: "cross-a", name: "短分支 A", status: "processing", offsetX: -28 },
+      { id: "cross-b", name: "主分支 B", status: "pending", offsetX: 28 },
+      { id: "cross-c", name: "后续节点 C", status: "pending" },
+      { id: "cross-merge", name: "跨层汇合", status: "pending" },
+    ],
+    edges: [
+      { source: "cross-start", target: "cross-a" },
+      { source: "cross-start", target: "cross-b", main: true },
+      { source: "cross-start", target: "cross-merge" },
+      { source: "cross-b", target: "cross-c" },
+      { source: "cross-a", target: "cross-merge" },
+      { source: "cross-c", target: "cross-merge" },
+    ],
+  },
+];
+
 const statusLegend = [
   { label: "未流转", color: STATUS_COLORS.pending },
   { label: "已完成", color: STATUS_COLORS.completed },
@@ -184,7 +265,36 @@ function handleBranchToggle(node, expanded) {
       </div>
 
       <div class="flow-demo__footer">
-        调整浏览器宽度或折叠侧边栏可查看自适应效果；空间不足时可横向滚动，节点文字不会缩小。
+        调整浏览器宽度或折叠侧边栏可查看自适应效果；示例按容器宽度等比缩放，不出现水平滚动条。
+      </div>
+    </el-card>
+
+    <el-card shadow="never" class="flow-demo__panel flow-demo__examples-panel">
+      <template #header>
+        <div>
+          <div class="flow-demo__title">更多布局示例</div>
+          <div class="flow-demo__subtitle">固定 offsetX 偏移 · 布局稳定且支持折叠恢复</div>
+        </div>
+      </template>
+
+      <div class="flow-demo__example-grid">
+        <section
+          v-for="example in layoutExamples"
+          :key="example.id"
+          class="flow-demo__example"
+          :class="{ 'flow-demo__example--wide': example.wide }"
+        >
+          <div class="flow-demo__example-title">{{ example.title }}</div>
+          <p class="flow-demo__example-description">{{ example.description }}</p>
+          <div class="flow-demo__example-chart">
+            <ElectronicFlow
+              :nodes="example.nodes"
+              :edges="example.edges"
+              :active-node-id="example.activeNodeId"
+              :show-handler="false"
+            />
+          </div>
+        </section>
       </div>
     </el-card>
   </div>
@@ -274,6 +384,59 @@ function handleBranchToggle(node, expanded) {
     background: #fcfdff;
   }
 
+  &__examples-panel {
+    margin-top: 16px;
+  }
+
+  &__example-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  &__example {
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid #ebeef5;
+    border-radius: 6px;
+    background: #fff;
+  }
+
+  &__example--wide {
+    grid-column: 1 / -1;
+  }
+
+  &__example-title {
+    color: #303133;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  &__example-description {
+    margin: 6px 0 0;
+    color: #909399;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  &__example-chart {
+    margin-top: 12px;
+    padding: 4px 0;
+    border-radius: 4px;
+    background: #fcfdff;
+  }
+
+  :deep(.electronic-flow__canvas) {
+    overflow-x: hidden;
+    scrollbar-gutter: auto;
+  }
+
+  :deep(.electronic-flow__svg) {
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+  }
+
   &__node-page {
     margin-top: 16px;
     padding: 16px 20px;
@@ -314,6 +477,12 @@ function handleBranchToggle(node, expanded) {
     color: #909399;
     font-size: 12px;
     line-height: 1.6;
+  }
+}
+
+@media (max-width: 900px) {
+  .flow-demo__example-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

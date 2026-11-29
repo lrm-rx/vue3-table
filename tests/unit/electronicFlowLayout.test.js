@@ -301,6 +301,33 @@ describe("electronicFlow layout", () => {
     expect(layout.nodes[1].y - layout.nodes[0].y).toBe(60);
   });
 
+  it("同层节点支持水平对称偏移，折叠为单列后恢复居中", () => {
+    const offsetNodes = [
+      { id: "root" },
+      { id: "child", offsetX: -32 },
+      { id: "main", offsetX: 32 },
+      { id: "merge" },
+    ];
+    const offsetEdges = [
+      { source: "root", target: "child" },
+      { source: "root", target: "main", main: true },
+      { source: "child", target: "merge" },
+      { source: "main", target: "merge" },
+    ];
+    const expanded = createFlowLayout(offsetNodes, offsetEdges, 1000);
+    const child = getNode(expanded, "child");
+    const main = getNode(expanded, "main");
+
+    expect(main.x - child.x).toBe(64);
+    expect((main.x + child.x) / 2).toBe(500);
+    expect(child.rank).toBe(main.rank);
+
+    const collapsed = createFlowLayout(offsetNodes, offsetEdges, 1000, {
+      collapsedBranchIds: ["root"],
+    });
+    expect(getNode(collapsed, "main").x).toBe(500);
+  });
+
   it("拒绝重复节点、无效连线和循环流程", () => {
     expect(() => createFlowLayout([{ id: "a" }, { id: "a" }], [], 500)).toThrow(
       "id 重复",
