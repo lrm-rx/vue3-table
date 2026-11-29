@@ -38,6 +38,10 @@ const props = defineProps({
     default: "direct",
     validator: (value) => ["direct", "orthogonal"].includes(value),
   },
+  defaultBranchExpanded: {
+    type: Boolean,
+    default: true,
+  },
   activeNodeId: {
     type: [String, Number],
     default: null,
@@ -48,13 +52,19 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(["click", "change", "update:activeNodeId"]);
+const emit = defineEmits([
+  "click",
+  "change",
+  "update:activeNodeId",
+  "branch-toggle",
+]);
 
 const rootRef = ref();
 const canvasRef = ref();
 const svgRef = ref();
 const errorMessage = ref("");
 const currentNodeId = ref(props.activeNodeId);
+const branchExpansionOverrides = ref(new Map());
 const tooltip = reactive({
   visible: false,
   name: "",
@@ -72,6 +82,20 @@ const isSwitchable = (node) => getStatus(node) !== "pending";
 const isActive = (node) => node.id === currentNodeId.value;
 const canShowHandler = (node) => props.showHandler && isSwitchable(node);
 const getNodeData = (id) => props.nodes.find((node) => node.id === id);
+
+function getBranchCounts() {
+  const counts = new Map();
+  props.edges.forEach((edge) => {
+    counts.set(edge.source, (counts.get(edge.source) || 0) + 1);
+  });
+  return counts;
+}
+
+function isBranchExpanded(nodeId) {
+  return branchExpansionOverrides.value.has(nodeId)
+    ? branchExpansionOverrides.value.get(nodeId)
+    : props.defaultBranchExpanded;
+}
 
 function hideTooltip() {
   tooltip.visible = false;
@@ -121,6 +145,21 @@ function handleKeydown(event, node) {
   handleNodeClick(event, node);
 }
 
+function handleBranchToggle(event, positionedNode) {
+  event.stopPropagation();
+  const expanded = !isBranchExpanded(positionedNode.id);
+  const overrides = new Map(branchExpansionOverrides.value);
+  overrides.set(positionedNode.id, expanded);
+  branchExpansionOverrides.value = overrides;
+  emit("branch-toggle", getNodeData(positionedNode.id) || positionedNode, expanded);
+}
+
+function handleBranchKeydown(event, node) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  handleBranchToggle(event, node);
+}
+
 function renderChart() {
   hideTooltip();
   errorMessage.value = "";
@@ -128,12 +167,18 @@ function renderChart() {
   svg.selectAll("*").remove();
   if (!props.nodes.length) return;
 
+  const branchCounts = getBranchCounts();
+  const collapsedBranchIds = [...branchCounts.entries()]
+    .filter(([nodeId, count]) => count > 1 && !isBranchExpanded(nodeId))
+    .map(([nodeId]) => nodeId);
+
   let layout;
   try {
     layout = createFlowLayout(
       props.nodes,
       props.edges,
       canvasRef.value?.clientWidth,
+      { collapsedBranchIds },
     );
   } catch (error) {
     errorMessage.value = error.message;
@@ -198,11 +243,43 @@ function renderChart() {
     .on("click", handleNodeClick)
     .on("keydown", handleKeydown);
 
+  const branchToggles = nodeGroups
+    .filter((node) => (branchCounts.get(node.id) || 0) > 1)
+    .append("g")
+    .attr("class", "electronic-flow__branch-toggle")
+    .attr("data-branch-id", (node) => node.id)
+    .attr("transform", () => {
+      const offsetX = props.branchFromNode
+        ? NODE_RADIUS + 18
+        : layout.columnGap * 0.45;
+      return `translate(${offsetX}, 0)`;
+    })
+    .attr("role", "button")
+    .attr("tabindex", 0)
+    .attr("aria-expanded", (node) => String(isBranchExpanded(node.id)))
+    .attr("aria-label", (node) =>
+      `${node.name}，${isBranchExpanded(node.id) ? "折叠" : "展开"}分支`,
+    )
+    .on("click", handleBranchToggle)
+    .on("keydown", handleBranchKeydown);
+
+  branchToggles
+    .append("circle")
+    .attr("r", 8)
+    .attr("class", "electronic-flow__branch-toggle-circle");
+  branchToggles
+    .append("path")
+    .attr("class", "electronic-flow__branch-toggle-icon")
+    .attr("d", (node) => (isBranchExpanded(node.id)
+      ? "M -3.5 0 H 3.5"
+      : "M -3.5 0 H 3.5 M 0 -3.5 V 3.5"
+    ));
+
   nodeGroups
     .append("text")
     .attr("class", "electronic-flow__node-name")
     .attr("text-anchor", "middle")
-    .attr("y", -28)
+    .attr("y", -16)
     .attr("fill", getColor)
     .text((node) => node.name);
 
@@ -210,7 +287,7 @@ function renderChart() {
     .append("text")
     .attr("class", "electronic-flow__node-time")
     .attr("text-anchor", "middle")
-    .attr("y", 35)
+    .attr("y", 24)
     .attr("fill", getColor)
     .text((node) => node.time || "--");
 }
@@ -235,6 +312,8 @@ watch(
     props.showHandler,
     props.branchFromNode,
     props.branchLineType,
+    props.defaultBranchExpanded,
+    branchExpansionOverrides.value,
   ],
   () => nextTick(renderChart),
   { deep: true, flush: "post" },
@@ -369,6 +448,30 @@ defineExpose({ refresh: renderChart });
   :deep(.electronic-flow__circle.is-clickable:hover),
   :deep(.electronic-flow__circle.is-clickable:focus) {
     filter: drop-shadow(0 2px 4px rgb(0 0 0 / 25%));
+  }
+
+  :deep(.electronic-flow__branch-toggle) {
+    cursor: pointer;
+    outline: none;
+  }
+
+  :deep(.electronic-flow__branch-toggle-circle) {
+    fill: #fff;
+    stroke: #c3c9d4;
+    stroke-width: 1;
+  }
+
+  :deep(.electronic-flow__branch-toggle-icon) {
+    fill: none;
+    stroke: #606266;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    pointer-events: none;
+  }
+
+  :deep(.electronic-flow__branch-toggle:hover .electronic-flow__branch-toggle-circle),
+  :deep(.electronic-flow__branch-toggle:focus .electronic-flow__branch-toggle-circle) {
+    stroke: #409eff;
   }
 
   :deep(.electronic-flow__node-name) {

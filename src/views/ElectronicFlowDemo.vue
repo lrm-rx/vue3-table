@@ -10,6 +10,7 @@ const branchLineType = ref("direct");
 const activeNodeId = ref("submit");
 const lastClick = ref("暂无");
 const lastChange = ref("发起申请（初始节点）");
+const lastBranchToggle = ref("暂无");
 
 const nodes = [
   {
@@ -60,7 +61,7 @@ const nodes = [
 const edges = [
   { source: "submit", target: "department" },
   { source: "department", target: "finance" },
-  { source: "department", target: "hr" },
+  { source: "department", target: "hr", main: true },
   { source: "department", target: "compliance" },
   { source: "finance", target: "manager" },
   { source: "hr", target: "manager" },
@@ -90,6 +91,10 @@ function handleNodeClick(node) {
 function handleNodeChange(node, previousNode) {
   lastChange.value = `${previousNode?.name || "无"} → ${node.name}`;
 }
+
+function handleBranchToggle(node, expanded) {
+  lastBranchToggle.value = `${node.name}：${expanded ? "展开" : "折叠"}`;
+}
 </script>
 
 <template>
@@ -99,7 +104,7 @@ function handleNodeChange(node, previousNode) {
         <div class="flow-demo__header">
           <div>
             <div class="flow-demo__title">电子流程图 ElectronicFlow</div>
-            <div class="flow-demo__subtitle">D3.js 分层布局 · 支持多分支与合并</div>
+            <div class="flow-demo__subtitle">D3.js 分层布局 · 支持多分支、合并与展开/折叠</div>
           </div>
           <div class="flow-demo__controls">
             <el-switch
@@ -115,7 +120,7 @@ function handleNodeChange(node, previousNode) {
       </template>
 
       <el-alert
-        title="默认分支在节点外部分岔和汇合；开启“从节点出发/合并”后，可选择直连或直角线。点击非灰色节点可切换下方页面。"
+        title="分支默认展开，点击分岔线交叉点上的 − / + 可折叠或展开子分支；折叠后仅保留人事会签主分支和公共后续节点。"
         type="info"
         :closable="false"
         show-icon
@@ -162,6 +167,7 @@ function handleNodeChange(node, previousNode) {
           :before-change="beforeNodeChange"
           @click="handleNodeClick"
           @change="handleNodeChange"
+          @branch-toggle="handleBranchToggle"
         />
       </div>
 
@@ -174,6 +180,7 @@ function handleNodeChange(node, previousNode) {
       <div class="flow-demo__events">
         <span>最近点击：{{ lastClick }}</span>
         <span>最近 change：{{ lastChange }}</span>
+        <span>最近分支操作：{{ lastBranchToggle }}</span>
       </div>
 
       <div class="flow-demo__footer">
@@ -261,7 +268,7 @@ function handleNodeChange(node, previousNode) {
   }
 
   &__chart {
-    padding: 8px 0;
+    padding: 2px 0;
     border: 1px solid #ebeef5;
     border-radius: 6px;
     background: #fcfdff;

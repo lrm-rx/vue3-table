@@ -27,7 +27,7 @@ const edges = [
 ];
 
 const getNode = (layout, id) => layout.nodes.find((node) => node.id === id);
-const ROUTE_CLEARANCE = 56;
+const ROUTE_CLEARANCE = 44;
 
 describe("electronicFlow layout", () => {
   it("同层分支纵向排列，合并节点位于全部分支之后", () => {
@@ -44,6 +44,43 @@ describe("electronicFlow layout", () => {
       branchNodes.reduce((sum, node) => sum + node.y, 0) / branchNodes.length,
     );
     expect(layout.edges).toHaveLength(edges.length);
+    expect(layout.height).toBe(184);
+    expect(branchNodes[1].y - branchNodes[0].y).toBe(60);
+  });
+
+  it("折叠后仅显示 main 标记的主分支及公共后续节点", () => {
+    const mainEdges = edges.map((edge) =>
+      edge.source === "split" && edge.target === "b" ? { ...edge, main: true } : edge,
+    );
+    const layout = createFlowLayout(nodes, mainEdges, 1000, {
+      collapsedBranchIds: ["split"],
+    });
+
+    expect(layout.nodes.map((node) => node.id)).toEqual([
+      "start",
+      "split",
+      "b",
+      "merge",
+      "end",
+    ]);
+    expect(layout.edges).toHaveLength(4);
+    expect(new Set(layout.nodes.map((node) => node.y)).size).toBe(1);
+  });
+
+  it("未指定主分支时折叠保留第一条出线，默认仍展开全部分支", () => {
+    const collapsed = createFlowLayout(nodes, edges, 1000, {
+      collapsedBranchIds: ["split"],
+    });
+    const expanded = createFlowLayout(nodes, edges, 1000);
+
+    expect(collapsed.nodes.map((node) => node.id)).toEqual([
+      "start",
+      "split",
+      "a",
+      "merge",
+      "end",
+    ]);
+    expect(expanded.nodes).toHaveLength(nodes.length);
   });
 
   it("容器变宽时增加列间距，空间不足时保留最小可读尺寸", () => {
@@ -148,6 +185,12 @@ describe("electronicFlow layout", () => {
       branchFromNode: true,
       branchLineType: "orthogonal",
     })).toContain(`V ${crossLevelEdge.routeY}`);
+    const directPath = createEdgePath(crossLevelEdge, {
+      branchFromNode: true,
+      branchLineType: "direct",
+    });
+    expect(directPath).toContain(" L ");
+    expect(directPath).not.toContain(" V ");
 
     const intermediateNodes = layout.nodes.filter(
       (node) => node.rank > crossLevelEdge.source.rank && node.rank < crossLevelEdge.target.rank,
@@ -192,12 +235,81 @@ describe("electronicFlow layout", () => {
     expect(path.startsWith(`M ${edge.source.x + NODE_RADIUS + 2} ${edge.source.y}`)).toBe(true);
   });
 
+  it("单节点和数字 id 可使用最小画布正常布局", () => {
+    const layout = createFlowLayout([{ id: 1, name: "单节点" }], [], 100);
+
+    expect(layout.width).toBe(320);
+    expect(layout.height).toBe(120);
+    expect(layout.nodes[0]).toMatchObject({ id: 1, x: 160, y: 60, rank: 0 });
+    expect(layout.edges).toEqual([]);
+  });
+
+  it("普通顺序边保持直连，布局过程不修改输入数据", () => {
+    const inputNodes = [{ id: "a" }, { id: "b" }];
+    const inputEdges = [{ source: "a", target: "b" }];
+    const snapshot = JSON.stringify({ inputNodes, inputEdges });
+    const layout = createFlowLayout(inputNodes, inputEdges, 500);
+    const path = createEdgePath(layout.edges[0]);
+
+    expect(path).toContain(" L ");
+    expect(path).not.toContain(" H ");
+    expect(path).not.toContain(" V ");
+    expect(JSON.stringify({ inputNodes, inputEdges })).toBe(snapshot);
+  });
+
+  it("嵌套分支可独立折叠，折叠父分支会隐藏对应子树", () => {
+    const nestedNodes = [
+      { id: "root" }, { id: "main" }, { id: "nested" },
+      { id: "nested-a" }, { id: "nested-b" }, { id: "merge" }, { id: "end" },
+    ];
+    const nestedEdges = [
+      { source: "root", target: "main", main: true },
+      { source: "root", target: "nested" },
+      { source: "nested", target: "nested-a", main: true },
+      { source: "nested", target: "nested-b" },
+      { source: "main", target: "merge" },
+      { source: "nested-a", target: "merge" },
+      { source: "nested-b", target: "merge" },
+      { source: "merge", target: "end" },
+    ];
+    const nestedCollapsed = createFlowLayout(nestedNodes, nestedEdges, 1000, {
+      collapsedBranchIds: ["nested"],
+    });
+    const rootCollapsed = createFlowLayout(nestedNodes, nestedEdges, 1000, {
+      collapsedBranchIds: ["root"],
+    });
+    const bothCollapsed = createFlowLayout(nestedNodes, nestedEdges, 1000, {
+      collapsedBranchIds: ["root", "nested"],
+    });
+
+    expect(nestedCollapsed.nodes.map((node) => node.id).sort()).toEqual(
+      ["root", "main", "nested", "nested-a", "merge", "end"].sort(),
+    );
+    expect(rootCollapsed.nodes.map((node) => node.id).sort()).toEqual(
+      ["root", "main", "merge", "end"].sort(),
+    );
+    expect(bothCollapsed.nodes.map((node) => node.id).sort()).toEqual(
+      ["root", "main", "merge", "end"].sort(),
+    );
+  });
+
+  it("多个独立根节点可以在同一层排列", () => {
+    const layout = createFlowLayout([{ id: "a" }, { id: "b" }], [], 500);
+
+    expect(layout.nodes).toHaveLength(2);
+    expect(layout.nodes[0].x).toBe(layout.nodes[1].x);
+    expect(layout.nodes[1].y - layout.nodes[0].y).toBe(60);
+  });
+
   it("拒绝重复节点、无效连线和循环流程", () => {
     expect(() => createFlowLayout([{ id: "a" }, { id: "a" }], [], 500)).toThrow(
       "id 重复",
     );
     expect(() =>
       createFlowLayout([{ id: "a" }], [{ source: "a", target: "missing" }], 500),
+    ).toThrow("不存在的节点");
+    expect(() =>
+      createFlowLayout([{ id: "a" }], [{ source: "missing", target: "a" }], 500),
     ).toThrow("不存在的节点");
     expect(() =>
       createFlowLayout(

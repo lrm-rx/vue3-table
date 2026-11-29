@@ -15,11 +15,12 @@ export const STATUS_LABELS = {
 };
 
 const HORIZONTAL_PADDING = 96;
-const VERTICAL_PADDING = 64;
+const VERTICAL_PADDING = 32;
 const MIN_COLUMN_GAP = 180;
-const ROW_GAP = 112;
+const ROW_GAP = 60;
+const LONG_EDGE_ROUTE_OFFSET = 44;
 const MIN_WIDTH = 320;
-const MIN_HEIGHT = 180;
+const MIN_HEIGHT = 120;
 const DEFAULT_WIDTH = 960;
 
 function createGraph(nodes, edges) {
@@ -118,12 +119,60 @@ function orderColumns(columns, incoming, outgoing) {
   }
 }
 
-export function createFlowLayout(nodes, edges, availableWidth) {
+function getVisibleFlow(nodes, edges, collapsedBranchIds) {
+  const collapsedIds = new Set(collapsedBranchIds);
+  if (!collapsedIds.size) return { nodes, edges };
+
+  const outgoingEdges = new Map(nodes.map((node) => [node.id, []]));
+  const originalIndegree = new Map(nodes.map((node) => [node.id, 0]));
+  edges.forEach((edge) => {
+    outgoingEdges.get(edge.source)?.push(edge);
+    originalIndegree.set(edge.target, (originalIndegree.get(edge.target) || 0) + 1);
+  });
+  const mainEdges = new Map();
+  collapsedIds.forEach((sourceId) => {
+    const branches = outgoingEdges.get(sourceId) || [];
+    if (branches.length > 1) {
+      mainEdges.set(sourceId, branches.find((edge) => edge.main === true) || branches[0]);
+    }
+  });
+  const retainedEdges = edges.filter((edge) =>
+    !mainEdges.has(edge.source) || mainEdges.get(edge.source) === edge,
+  );
+  const retainedOutgoing = new Map(nodes.map((node) => [node.id, []]));
+  retainedEdges.forEach((edge) => retainedOutgoing.get(edge.source)?.push(edge));
+
+  const visibleIds = new Set();
+  const queue = nodes
+    .filter((node) => originalIndegree.get(node.id) === 0)
+    .map((node) => node.id);
+  queue.forEach((id) => visibleIds.add(id));
+  for (let index = 0; index < queue.length; index += 1) {
+    (retainedOutgoing.get(queue[index]) || []).forEach((edge) => {
+      if (visibleIds.has(edge.target)) return;
+      visibleIds.add(edge.target);
+      queue.push(edge.target);
+    });
+  }
+
+  return {
+    nodes: nodes.filter((node) => visibleIds.has(node.id)),
+    edges: retainedEdges.filter(
+      (edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target),
+    ),
+  };
+}
+
+export function createFlowLayout(nodes, edges, availableWidth, options = {}) {
   if (!nodes.length) return { nodes: [], edges: [], width: 0, height: 0 };
 
-  const graph = createGraph(nodes, edges);
-  const { columns, incoming, outgoing, ranks } = getRanks(nodes, graph);
-  const hasLongEdges = edges.some(
+  const visibleFlow = getVisibleFlow(nodes, edges, options.collapsedBranchIds || []);
+  if (!visibleFlow.nodes.length) return { nodes: [], edges: [], width: 0, height: 0 };
+  const currentNodes = visibleFlow.nodes;
+  const currentEdges = visibleFlow.edges;
+  const graph = createGraph(currentNodes, currentEdges);
+  const { columns, incoming, outgoing, ranks } = getRanks(currentNodes, graph);
+  const hasLongEdges = currentEdges.some(
     (edge) => ranks.get(edge.target) - ranks.get(edge.source) > 1,
   );
   orderColumns(columns, incoming, outgoing);
@@ -146,7 +195,7 @@ export function createFlowLayout(nodes, edges, availableWidth) {
   const height = Math.max(
     MIN_HEIGHT,
     VERTICAL_PADDING * 2 + (maxRows - 1) * ROW_GAP,
-  ) + (hasLongEdges ? ROW_GAP : 0);
+  ) + (hasLongEdges ? LONG_EDGE_ROUTE_OFFSET * 2 : 0);
 
   const positionedNodes = columns.flatMap((column, columnIndex) => {
     const x = columnCount === 1
@@ -160,7 +209,7 @@ export function createFlowLayout(nodes, edges, availableWidth) {
     }));
   });
   const positionedMap = new Map(positionedNodes.map((node) => [node.id, node]));
-  const positionedEdges = edges.map((edge) => ({
+  const positionedEdges = currentEdges.map((edge) => ({
     source: positionedMap.get(edge.source),
     target: positionedMap.get(edge.target),
   }));
@@ -194,8 +243,8 @@ export function createFlowLayout(nodes, edges, availableWidth) {
     const intermediateY = positionedNodes
       .filter((node) => node.rank > edge.source.rank && node.rank < edge.target.rank)
       .map((node) => node.y);
-    const upperRouteY = Math.min(...intermediateY) - ROW_GAP / 2;
-    const lowerRouteY = Math.max(...intermediateY) + ROW_GAP / 2;
+    const upperRouteY = Math.min(...intermediateY) - LONG_EDGE_ROUTE_OFFSET;
+    const lowerRouteY = Math.max(...intermediateY) + LONG_EDGE_ROUTE_OFFSET;
     const desiredY = (edge.source.y + edge.target.y) / 2;
     edge.routeY = Math.abs(upperRouteY - desiredY) <= Math.abs(lowerRouteY - desiredY)
       ? upperRouteY
@@ -207,6 +256,7 @@ export function createFlowLayout(nodes, edges, availableWidth) {
     edges: positionedEdges,
     width,
     height,
+    columnGap,
   };
 }
 
