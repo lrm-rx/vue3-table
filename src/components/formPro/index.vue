@@ -1066,12 +1066,15 @@ defineExpose(ownExposed);
     border-color: var(--el-color-error);
   }
 
-  // 三角箭头固定到气泡右侧：默认 popper 以整个 el-form-item 为锚点，箭头会向
-  // 锚点中心对齐而偏在气泡左侧；气泡锚定在 item 右上角，箭头置于右侧更贴合指向。
-  // popper 计算的内联 left 用 !important 覆盖为 right 定位
+  // 三角箭头固定到气泡右侧：气泡锚定在控件右上角（top-end），箭头置于右侧更贴合指向。
+  // 注意 popper 定位箭头用的是「内联 left + transform: translate3d(...)」而非仅 left——
+  // 仅覆盖 left/right 不够，残留的 transform 平移会叠加在 right 定位之上，且平移量随
+  // 锚点中心位置变化，较大时会把箭头推出气泡（表现为箭头与气泡分离）。因此必须同时
+  // 用 !important 覆盖 left、并清零 transform，让箭头完全由 right:12px 定位。
   .el-popper__arrow {
     left: auto !important;
     right: 12px;
+    transform: none !important;
   }
 }
 </style>
