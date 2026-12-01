@@ -104,10 +104,21 @@ const remoteBottomDistance = computed(() => {
 })
 
 // 实际使用的选项：远程 > 静态 options（非空）> 本地全量数据提取
+// 统一补齐空 value；无空值时复用原数组，仅在首次需要修复时浅拷贝一次。
 const options = computed(() => {
-  if (useRemote.value) return remoteOptions.value
-  if (staticOptions.value.length > 0) return staticOptions.value
-  return localOptions.value
+  let source = localOptions.value
+  if (useRemote.value) {
+    source = remoteOptions.value
+  } else if (staticOptions.value.length > 0) {
+    source = staticOptions.value
+  }
+  let normalized = null
+  source.forEach((option, index) => {
+    if (option?.value != null) return
+    if (!normalized) normalized = source.slice()
+    normalized[index] = { ...option, value: option?.label }
+  })
+  return normalized || source
 })
 
 // 已勾选值兜底（非分页模式）：选项源（后端 / 本地提取 / 级联收敛）未包含某个

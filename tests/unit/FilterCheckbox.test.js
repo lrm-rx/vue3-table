@@ -75,6 +75,56 @@ describe("FilterCheckbox 组件（jsdom 全量兜底渲染）", () => {
     expect(option.data.values).toEqual([]);
   });
 
+  it.each([null, undefined])("value 为 %s 时使用 label 勾选且不生成额外选项", async (value) => {
+    const option = makeOption();
+    const wrapper = mountFC({
+      option,
+      renderOpts: {
+        props: {
+          options: [
+            { label: "空", value },
+            { label: "正常", value: "normal" },
+          ],
+        },
+      },
+    });
+
+    await toggle(items(wrapper)[0]);
+
+    expect(option.data.values).toEqual(["空"]);
+    expect(labels(wrapper)).toEqual(["空", "正常"]);
+    expect(labels(wrapper)).not.toContain("undefined");
+
+    await toggle(items(wrapper)[0], false);
+    expect(option.data.values).toEqual([]);
+    expect(labels(wrapper)).toEqual(["空", "正常"]);
+
+    await toggle(header(wrapper));
+    expect(option.data.values).toEqual(["空", "normal"]);
+    expect(labels(wrapper)).toEqual(["空", "正常"]);
+  });
+
+  it("本地提取选项的空 value 统一使用 label", async () => {
+    const option = makeOption();
+    const wrapper = mountFC({
+      option,
+      ctx: {
+        getLocalCheckboxOptions: () => [
+          { label: "空", value: null },
+          { label: "未设置" },
+        ],
+        filterRefetchCounter: reactive({ f: 0 }),
+      },
+    });
+    await nextTick();
+
+    await toggle(items(wrapper)[0]);
+    await toggle(items(wrapper)[1]);
+
+    expect(option.data.values).toEqual(["空", "未设置"]);
+    expect(labels(wrapper)).toEqual(["空", "未设置"]);
+  });
+
   it("单选时全选行为半选态；点击全选选中全部，再点清空", async () => {
     const option = makeOption();
     const wrapper = mountFC({
@@ -190,6 +240,34 @@ describe("FilterCheckbox 组件（jsdom 全量兜底渲染）", () => {
     expect(labels(wrapper)).toEqual(["远程项"]);
   });
 
+  it("远程选项空 value 使用 label，面板刷新后不重复补项", async () => {
+    const counter = reactive({ f: 0 });
+    const fetchFilterOptions = vi.fn().mockResolvedValue([
+      { label: "空", value: undefined },
+      { label: "正常", value: "normal" },
+    ]);
+    const option = makeOption();
+    const wrapper = mountFC({
+      option,
+      ctx: {
+        hasRemoteFilterAPI: () => true,
+        fetchFilterOptions,
+        filterRefetchCounter: counter,
+      },
+    });
+    await flushPromises();
+    await toggle(items(wrapper)[0]);
+
+    counter.f = 1;
+    await nextTick();
+    await flushPromises();
+
+    expect(fetchFilterOptions).toHaveBeenCalledTimes(2);
+    expect(option.data.values).toEqual(["空"]);
+    expect(labels(wrapper)).toEqual(["空", "正常"]);
+    expect(items(wrapper)[0].classes()).toContain("is-checked");
+  });
+
   it("外部传入的已选值在挂载后回显为勾选态", () => {
     const option = makeOption({ values: ["v3", "v7"] });
     const wrapper = mountFC({
@@ -256,6 +334,27 @@ describe("FilterCheckbox 远程分页 + 联想搜索", () => {
     scrollToBottom(wrapper);
     await flushPromises();
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("远程分页选项空 value 使用 label，全选不写入空值", async () => {
+    const option = makeOption();
+    const fetch = vi.fn().mockResolvedValue({
+      options: [{ label: "空", value: null }, { label: "未设置" }],
+      total: 2,
+      paged: true,
+    });
+    const wrapper = mountFC({
+      option,
+      ctx: makePagedCtx(fetch),
+      renderOpts: pagedRender(),
+    });
+    await flushPromises();
+
+    await toggle(header(wrapper));
+
+    expect(option.data.values).toEqual(["空", "未设置"]);
+    expect(labels(wrapper)).toEqual(["空", "未设置"]);
+    expect(items(wrapper).every((item) => item.classes().includes("is-checked"))).toBe(true);
   });
 
   it("联想搜索走后端：防抖 300ms 后携带 keyword 重置到第 1 页；等待期不做本地过滤", async () => {
