@@ -270,6 +270,360 @@ describe("FormPro 配置式表单", () => {
     });
   });
 
+  describe("setFieldsValue 批量字段替换", () => {
+    it("单字段默认替换为 null，同步 v-model 与控件，返回新快照", async () => {
+      const formData = ref({ name: "张三" });
+      const formRef = ref();
+      const wrapper = mount(
+        {
+          components: { FormPro },
+          setup: () => ({ formData, formRef }),
+          template:
+            '<FormPro ref="formRef" v-model="formData" :items="[{ prop: \'name\', label: \'名称\', itemRender: { name: \'ElInput\' } }]" />',
+        },
+        { global: globalConfig },
+      );
+      await flushPromises();
+
+      const result = formRef.value.setFieldsValue("name");
+      await flushPromises();
+      expect(result).toEqual({ name: null });
+      expect(formData.value).toEqual({ name: null });
+      expect(wrapper.find("input").element.value).toBe("");
+      expect(result).not.toBe(formData.value);
+      wrapper.unmount();
+    });
+
+    it("字段数组统一替换为指定值，多字段一次回抛", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { a: 1, b: 2, c: 3 },
+        items: [],
+      });
+      await flushPromises();
+
+      const result = wrapper.vm.setFieldsValue(["a", "b"], 0);
+      await flushPromises();
+      expect(result).toEqual({ a: 0, b: 0, c: 3 });
+      expect(wrapper.emitted("update:modelValue")).toHaveLength(1);
+      expect(wrapper.emitted("update:modelValue")[0][0]).toEqual(result);
+      wrapper.unmount();
+    });
+
+    it("映射对象支持多字段不同值，此时忽略第二个参数", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { a: "", b: "", c: "", d: "" },
+        items: [],
+      });
+      await flushPromises();
+
+      const result = wrapper.vm.setFieldsValue(
+        { a: 0, b: 0, c: "null", d: "null" },
+        999,
+      );
+      expect(result).toEqual({ a: 0, b: 0, c: "null", d: "null" });
+      wrapper.unmount();
+    });
+
+    it("函数值按旧值条件替换：仅空字符串改为 null，并接收字段名参数", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { a: "", b: "已填", c: 0 },
+        items: [],
+      });
+      await flushPromises();
+
+      const seen = [];
+      const result = wrapper.vm.setFieldsValue(["a", "b", "c"], (v, field) => {
+        seen.push([field, v]);
+        return v === "" ? null : v;
+      });
+      expect(result).toEqual({ a: null, b: "已填", c: 0 });
+      expect(seen).toEqual([
+        ["a", ""],
+        ["b", "已填"],
+        ["c", 0],
+      ]);
+      wrapper.unmount();
+    });
+
+    it("不存在的字段一律忽略：不新增键、不触碰原型链属性", async () => {
+      const wrapper = mountFormPro({ modelValue: { a: 1 }, items: [] });
+      await flushPromises();
+
+      const result = wrapper.vm.setFieldsValue({
+        a: 2,
+        ghost: 1,
+        constructor: 3,
+        toString: 4,
+      });
+      expect(result).toEqual({ a: 2 });
+      expect(Object.hasOwn(wrapper.vm.formData, "ghost")).toBe(false);
+      // 数组 / 单字段形式同样忽略不存在的字段
+      expect(wrapper.vm.setFieldsValue(["ghost2", "a"], 5)).toEqual({ a: 5 });
+      expect(wrapper.vm.setFieldsValue("ghost3")).toEqual({ a: 5 });
+      await flushPromises();
+      // 同 tick 内三次调用被 Vue 合并为一次回抛（仅前两次有真实变更）
+      expect(wrapper.emitted("update:modelValue")).toHaveLength(1);
+      expect(wrapper.emitted("update:modelValue")[0][0]).toEqual({ a: 5 });
+      wrapper.unmount();
+    });
+
+    it("已声明但值为 undefined 的键可替换；非 items 配置的数据字段同样可替换", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { id: 7, remark: undefined },
+        items: [{ prop: "name", label: "名称" }], // autoFillDefaults 自动补 ""
+      });
+      await flushPromises();
+
+      const result = wrapper.vm.setFieldsValue({
+        remark: null,
+        id: 8,
+        name: "新名称",
+      });
+      expect(result).toEqual({ id: 8, remark: null, name: "新名称" });
+      wrapper.unmount();
+    });
+
+    it("同值跳过不回抛，重复调用返回相同内容的新快照", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { a: null, b: 0 },
+        items: [],
+      });
+      await flushPromises();
+
+      const first = wrapper.vm.setFieldsValue({ a: null, b: 0 });
+      const second = wrapper.vm.setFieldsValue(["a", "b"], (v) => v);
+      await flushPromises();
+      expect(first).toEqual({ a: null, b: 0 });
+      expect(second).toEqual(first);
+      expect(second).not.toBe(first);
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it("fields 为空入参时仅返回快照，不做任何写入", async () => {
+      const wrapper = mountFormPro({ modelValue: { a: 1 }, items: [] });
+      await flushPromises();
+
+      expect(wrapper.vm.setFieldsValue()).toEqual({ a: 1 });
+      expect(wrapper.vm.setFieldsValue(null)).toEqual({ a: 1 });
+      expect(wrapper.vm.setFieldsValue([])).toEqual({ a: 1 });
+      expect(wrapper.vm.setFieldsValue({})).toEqual({ a: 1 });
+      await flushPromises();
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it("mutableModel 原地同步替换结果，不触发 update:modelValue", async () => {
+      const formData = reactive({ a: "", b: "保留" });
+      const onUpdate = vi.fn();
+      const wrapper = mountFormPro({
+        modelValue: formData,
+        mutableModel: true,
+        "onUpdate:modelValue": onUpdate,
+        items: [{ prop: "a", label: "A", itemRender: { name: "ElInput" } }],
+      });
+      await flushPromises();
+
+      expect(
+        wrapper.vm.setFieldsValue(["a", "b"], (v) => (v === "" ? null : v)),
+      ).toEqual({ a: null, b: "保留" });
+      await flushPromises();
+      expect(formData.a).toBeNull();
+      expect(formData.b).toBe("保留");
+      expect(onUpdate).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it("隐藏字段原始值被替换，getSubmitData 仍按 hiddenValue 规则改写", async () => {
+      const formData = ref({ shown: "", secret: "" });
+      const items = [
+        { prop: "shown", label: "显示项" },
+        { prop: "secret", label: "隐藏项", visible: false, hiddenValue: null },
+      ];
+      const formRef = ref();
+      const wrapper = mount(
+        {
+          components: { FormPro },
+          setup: () => ({ formData, items, formRef }),
+          template:
+            '<FormPro ref="formRef" v-model="formData" :items="items" />',
+        },
+        { global: globalConfig },
+      );
+      await flushPromises();
+
+      const result = formRef.value.setFieldsValue(["shown", "secret"], "填值");
+      await flushPromises();
+      expect(result).toEqual({ shown: "填值", secret: "填值" });
+      expect(formRef.value.getSubmitData()).toEqual({
+        shown: "填值",
+        secret: null,
+      });
+      expect(formData.value).toEqual({ shown: "填值", secret: null });
+      wrapper.unmount();
+    });
+
+    it("大批量字段一次收敛，仅回抛一次", async () => {
+      const size = 300;
+      const modelValue = Object.fromEntries(
+        Array.from({ length: size }, (_, index) => [`field${index}`, ""]),
+      );
+      const expected = Object.fromEntries(
+        Object.keys(modelValue).map((key) => [key, null]),
+      );
+      const wrapper = mountFormPro({ modelValue, items: [] });
+      await flushPromises();
+
+      expect(wrapper.vm.setFieldsValue(Object.keys(modelValue))).toEqual(
+        expected,
+      );
+      await flushPromises();
+      expect(wrapper.emitted("update:modelValue")?.length || 0).toBe(1);
+      wrapper.unmount();
+    });
+
+    it("支持对象 / 数组 / falsy 等任意替换值；返回快照与内部数据隔离", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { obj: 1, arr: 2, bool: 3, zero: 4, empty: 5 },
+        items: [],
+      });
+      await flushPromises();
+
+      const objValue = { nested: true };
+      const result = wrapper.vm.setFieldsValue({
+        obj: objValue,
+        arr: [1, 2],
+        bool: false,
+        zero: 0,
+        empty: "",
+      });
+      expect(result).toEqual({
+        obj: { nested: true },
+        arr: [1, 2],
+        bool: false,
+        zero: 0,
+        empty: "",
+      });
+      // 嵌套对象被 reactive 包装为代理：快照与内部共享同一嵌套引用（浅拷贝语义）
+      expect(result.obj).toEqual(objValue);
+      expect(result.obj).toBe(wrapper.vm.formData.obj);
+      // 修改返回快照的顶层键不影响内部 formData
+      result.bool = true;
+      expect(wrapper.vm.formData.bool).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("映射中函数值与常量混用：逐字段独立计算", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { a: "", b: "保留", c: 10 },
+        items: [],
+      });
+      await flushPromises();
+
+      const result = wrapper.vm.setFieldsValue({
+        a: (v) => (v === "" ? null : v),
+        b: (v) => v,
+        c: 99,
+      });
+      expect(result).toEqual({ a: null, b: "保留", c: 99 });
+      await flushPromises();
+      expect(wrapper.emitted("update:modelValue")).toHaveLength(1);
+      wrapper.unmount();
+    });
+
+    it("点号 prop 按字面键替换，不做路径展开", async () => {
+      const wrapper = mountFormPro({
+        modelValue: {
+          "profile.remark": "旧备注",
+          profile: { remark: "嵌套不动" },
+        },
+        items: [{ prop: "profile.remark", label: "备注" }],
+      });
+      await flushPromises();
+
+      const result = wrapper.vm.setFieldsValue("profile.remark", null);
+      expect(result["profile.remark"]).toBeNull();
+      expect(result.profile).toEqual({ remark: "嵌套不动" });
+      wrapper.unmount();
+    });
+
+    it("undefined 语义：显式第二参 undefined 走默认 null；映射 / 函数可写入 undefined", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { a: 1, b: 2, c: 3 },
+        items: [],
+      });
+      await flushPromises();
+
+      // JS 默认参数语义：显式传 undefined 仍触发默认值 null
+      expect(wrapper.vm.setFieldsValue("a", undefined).a).toBeNull();
+      // 映射 / 函数形式可显式写入 undefined（键保留，值变 undefined）
+      const result = wrapper.vm.setFieldsValue({
+        b: undefined,
+        c: () => undefined,
+      });
+      expect(Object.hasOwn(result, "b")).toBe(true);
+      expect(result.b).toBeUndefined();
+      expect(result.c).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it("运行时增删字段：addItems 新增后可替换，removeItems 删除后忽略", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { first: "初始" },
+        items: [{ prop: "first", label: "初始项" }],
+      });
+      await flushPromises();
+
+      wrapper.vm.addItems({ prop: "later", label: "动态项" }); // 自动补默认值 ""
+      await flushPromises();
+      expect(wrapper.vm.setFieldsValue("later", "已替换").later).toBe("已替换");
+
+      wrapper.vm.removeItems("later"); // 删除时同步清理字段值
+      await flushPromises();
+      const result = wrapper.vm.setFieldsValue("later", "不会再写入");
+      expect(Object.hasOwn(result, "later")).toBe(false);
+      expect(result).toEqual({ first: "初始" });
+      wrapper.unmount();
+    });
+
+    it("典型提交流程：先 trimFormValues 再把空白字段替换为 null", async () => {
+      const formData = ref({ name: "  张三  ", remark: "   ", age: 18 });
+      const formRef = ref();
+      const wrapper = mount(
+        {
+          components: { FormPro },
+          setup: () => ({ formData, formRef }),
+          template:
+            '<FormPro ref="formRef" v-model="formData" :items="[{ prop: \'name\', label: \'姓名\' }, { prop: \'remark\', label: \'备注\' }, { prop: \'age\', label: \'年龄\' }]" />',
+        },
+        { global: globalConfig },
+      );
+      await flushPromises();
+
+      formRef.value.trimFormValues(); // "   " → ""
+      const result = formRef.value.setFieldsValue(
+        ["name", "remark", "age"],
+        (v) => (v === "" ? null : v),
+      );
+      expect(result).toEqual({ name: "张三", remark: null, age: 18 });
+      await flushPromises();
+      expect(formData.value).toEqual({ name: "张三", remark: null, age: 18 });
+      wrapper.unmount();
+    });
+
+    it("NaN 边界：重复替换为 NaN 不向父级回抛（响应式 Object.is 收敛）", async () => {
+      const wrapper = mountFormPro({ modelValue: { a: NaN }, items: [] });
+      await flushPromises();
+
+      // NaN !== NaN 会进入写入分支，但 Vue 响应式以 Object.is 判等，不触发回抛
+      wrapper.vm.setFieldsValue("a", NaN);
+      await flushPromises();
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+      expect(Number.isNaN(wrapper.vm.formData.a)).toBe(true);
+      wrapper.unmount();
+    });
+  });
+
   it("24 栅格分列：item.span 优先级 > 表单级 span", async () => {
     const wrapper = mountFormPro({
       modelValue: {},
