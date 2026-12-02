@@ -1766,6 +1766,229 @@ describe("单元格字符串首尾空格修剪", () => {
   });
 });
 
+describe("单元格指定字段空字符串替换", () => {
+  it("单字段默认替换为 null，返回新数组且不修改原数据或 Grid", async () => {
+    const columns = [{ field: "name", title: "姓名" }];
+    const tableRows = [{ id: 99, name: "表格原行" }];
+    const { wrapper, grid } = await mountTablePro(
+      { columns, data: tableRows, pagination: false },
+      { columns, fullData: tableRows },
+    );
+    const rows = [
+      { id: 1, name: "", dept: "dev", extra: "" },
+      { id: 2, name: "保留", dept: "" },
+    ];
+    const original = JSON.parse(JSON.stringify(rows));
+    const gridCalls = JSON.parse(JSON.stringify(grid.mock.calls));
+
+    const result = wrapper.vm.replaceCellValues(rows, "name");
+    // 仅 name 字段的 '' 被替换，其余字段（含非列字段 extra）不动
+    expect(result).toEqual([
+      { id: 1, name: null, dept: "dev", extra: "" },
+      { id: 2, name: "保留", dept: "" },
+    ]);
+    expect(rows).toEqual(original);
+    expect(result).not.toBe(rows);
+    expect(result[0]).not.toBe(rows[0]);
+    // 未命中的行保留原引用，减少对象分配
+    expect(result[1]).toBe(rows[1]);
+    expect(grid.mock.calls).toEqual(gridCalls);
+    expect(tableRows[0].name).toBe("表格原行");
+    wrapper.unmount();
+  });
+
+  it("支持字段数组统一替换值与对象映射多字段不同值，重复调用结果一致", async () => {
+    const { wrapper } = await mountTablePro({
+      columns: [{ field: "a" }],
+      data: [],
+      pagination: false,
+    });
+    const rows = [
+      { a: "", b: "x", c: "", d: 1 },
+      { a: "keep", b: "", c: null, d: "" },
+    ];
+
+    // 字段数组 + 统一替换值 0
+    const byList = wrapper.vm.replaceCellValues(rows, ["a", "b"], 0);
+    expect(byList).toEqual([
+      { a: 0, b: "x", c: "", d: 1 },
+      { a: "keep", b: 0, c: null, d: "" },
+    ]);
+
+    // 对象映射：a、b → 0，c、d → 'null'；c 原为 null 不属于 '' 不替换
+    const byMap = wrapper.vm.replaceCellValues(rows, {
+      a: 0,
+      b: 0,
+      c: "null",
+      d: "null",
+    });
+    expect(byMap).toEqual([
+      { a: 0, b: "x", c: "null", d: 1 },
+      { a: "keep", b: 0, c: null, d: "null" },
+    ]);
+
+    // 映射形式忽略第三个参数；显式 undefined 走默认值 null
+    const mapOnly = wrapper.vm.replaceCellValues(rows, { a: 0 }, 999);
+    expect(mapOnly[0]).toEqual({ a: 0, b: "x", c: "", d: 1 });
+    expect(mapOnly[1]).toBe(rows[1]);
+    expect(wrapper.vm.replaceCellValues(rows, "a", undefined)[0].a).toBeNull();
+
+    // 相同输入重复调用返回相同内容的新数组，原数据始终不变
+    const repeat = wrapper.vm.replaceCellValues(rows, {
+      a: 0,
+      b: 0,
+      c: "null",
+      d: "null",
+    });
+    expect(repeat).toEqual(byMap);
+    expect(repeat).not.toBe(byMap);
+    expect(rows[0].a).toBe("");
+    expect(rows[1].d).toBe("");
+    wrapper.unmount();
+  });
+
+  it("仅替换严格空字符串，保留其他原始值、假值替换值生效且不递归嵌套结构", async () => {
+    const { wrapper } = await mountTablePro({
+      columns: [{ field: "empty" }],
+      data: [],
+      pagination: false,
+    });
+    const replacement = { label: "对象替换值" };
+    const rows = [
+      {
+        empty: "",
+        toZero: "",
+        toFalse: "",
+        nullValue: null,
+        zero: 0,
+        no: false,
+        text: "内容",
+        nested: { empty: "" },
+        list: [{ empty: "" }],
+      },
+    ];
+
+    const result = wrapper.vm.replaceCellValues(rows, {
+      empty: replacement,
+      toZero: 0,
+      toFalse: false,
+      nullValue: "不应替换",
+      zero: 9,
+      no: true,
+      text: "不应替换",
+      missing: "不应补全",
+    });
+    // 替换值为对象时按引用写入；0 / false 等假值替换值正常生效
+    expect(result[0].empty).toBe(replacement);
+    expect(result[0].toZero).toBe(0);
+    expect(result[0].toFalse).toBe(false);
+    // null / 0 / false / 非空字符串均非 ''，保持不动；缺失字段不补全
+    expect(result[0].nullValue).toBeNull();
+    expect(result[0].zero).toBe(0);
+    expect(result[0].no).toBe(false);
+    expect(result[0].text).toBe("内容");
+    expect("missing" in result[0]).toBe(false);
+    // 嵌套对象与数组不递归处理，保留原引用
+    expect(result[0].nested).toBe(rows[0].nested);
+    expect(result[0].nested.empty).toBe("");
+    expect(result[0].list).toBe(rows[0].list);
+    expect(rows[0].empty).toBe("");
+    wrapper.unmount();
+  });
+
+  it("非数组入参返回空数组，字段参数缺省或非法时返回等值新数组，非对象行原样保留", async () => {
+    class Meta {
+      constructor() {
+        this.a = "";
+      }
+    }
+    const { wrapper } = await mountTablePro({
+      columns: [{ field: "a" }],
+      data: [],
+      pagination: false,
+    });
+
+    expect(wrapper.vm.replaceCellValues()).toEqual([]);
+    expect(wrapper.vm.replaceCellValues(null)).toEqual([]);
+    expect(wrapper.vm.replaceCellValues({ a: "" })).toEqual([]);
+    expect(wrapper.vm.replaceCellValues("not-array", "a")).toEqual([]);
+    expect(wrapper.vm.replaceCellValues([], "a")).toEqual([]);
+
+    // fields 缺省 / null / 空数组 / 空对象 / 非法键被过滤后无映射：返回等值新数组且行引用不变
+    const rows = [{ a: "" }, { a: "x" }];
+    const noFields = [
+      wrapper.vm.replaceCellValues(rows),
+      wrapper.vm.replaceCellValues(rows, null),
+      wrapper.vm.replaceCellValues(rows, []),
+      wrapper.vm.replaceCellValues(rows, {}),
+      wrapper.vm.replaceCellValues(rows, ["", 123, null]),
+    ];
+    noFields.forEach((res) => {
+      expect(res).toEqual(rows);
+      expect(res).not.toBe(rows);
+      expect(res[0]).toBe(rows[0]);
+      expect(res[1]).toBe(rows[1]);
+    });
+
+    // 行内原始值、数组、Date、类实例非普通对象，原样保留引用且不处理其属性
+    const date = new Date("2026-01-01T00:00:00.000Z");
+    const meta = new Meta();
+    const mixed = [null, 7, "str", ["a"], date, meta, { a: "" }];
+    const mixedResult = wrapper.vm.replaceCellValues(mixed, "a");
+    expect(mixedResult[0]).toBeNull();
+    expect(mixedResult[1]).toBe(7);
+    expect(mixedResult[2]).toBe("str");
+    expect(mixedResult[3]).toBe(mixed[3]);
+    expect(mixedResult[4]).toBe(date);
+    expect(mixedResult[5]).toBe(meta);
+    expect(meta.a).toBe("");
+    expect(mixedResult[6]).toEqual({ a: null });
+    expect(mixedResult[6]).not.toBe(mixed[6]);
+    wrapper.unmount();
+  });
+
+  it("500 条冻结行保持顺序且幂等，原数据与 Grid 调用均不变", async () => {
+    const size = 500;
+    const rows = Object.freeze(
+      Array.from({ length: size }, (_, index) =>
+        Object.freeze({
+          id: index,
+          a: index % 2 === 0 ? "" : `keep-${index}`,
+          b: "",
+        }),
+      ),
+    );
+    const { wrapper, grid } = await mountTablePro({
+      columns: [{ field: "a" }],
+      data: [],
+      pagination: false,
+    });
+    const gridCalls = JSON.parse(JSON.stringify(grid.mock.calls));
+
+    const result = wrapper.vm.replaceCellValues(rows, { a: null, b: 0 });
+    expect(result).toHaveLength(size);
+    expect(
+      result.every(
+        (row, index) =>
+          row.id === index &&
+          row.a === (index % 2 === 0 ? null : `keep-${index}`) &&
+          row.b === 0,
+      ),
+    ).toBe(true);
+    expect(result.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+    expect(rows[0].a).toBe("");
+    expect(rows[size - 1].b).toBe("");
+    expect(result[0]).not.toBe(rows[0]);
+
+    // 幂等：结果中已无 ''，再次替换返回等值内容且全部复用行引用
+    const again = wrapper.vm.replaceCellValues(result, { a: null, b: 0 });
+    expect(again).toEqual(result);
+    again.forEach((row, index) => expect(row).toBe(result[index]));
+    expect(grid.mock.calls).toEqual(gridCalls);
+    wrapper.unmount();
+  });
+});
+
 describe("render 内容溢出 Tooltip", () => {
   it("子元素省略且 wrapper 未溢出时提供完整文本，未省略时不强制显示", async () => {
     const { wrapper } = await mountTablePro({

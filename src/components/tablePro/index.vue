@@ -2474,6 +2474,34 @@ const trimCellValues = (rows) => {
   return rows.map(trimValue);
 };
 
+// 纯函数：将行对象指定字段的空字符串（''）替换为指定值（默认 null），返回新数组。
+// 支持两种调用形式，覆盖多字段替换为不同值的场景：
+//   replaceCellValues(rows, 'a')                    // a 的 '' → null
+//   replaceCellValues(rows, ['a', 'b'], 0)          // a、b 的 '' → 0
+//   replaceCellValues(rows, { a: 0, b: 0, c: 'null', d: 'null' }) // 分组不同值
+// 不修改原数组与行对象；未命中的行保留原引用，命中的行浅拷贝后再替换，减少对象分配。
+const replaceCellValues = (rows, fields, value = null) => {
+  if (!Array.isArray(rows)) return [];
+  const map = isPlainObject(fields)
+    ? new Map(Object.entries(fields))
+    : new Map(
+        (Array.isArray(fields) ? fields : [fields])
+          .filter((key) => typeof key === "string" && key)
+          .map((key) => [key, value]),
+      );
+  if (map.size === 0) return rows.slice();
+  return rows.map((row) => {
+    if (!isPlainObject(row)) return row;
+    let next = null;
+    map.forEach((replacement, key) => {
+      if (row[key] !== "") return;
+      if (!next) next = { ...row };
+      next[key] = replacement;
+    });
+    return next || row;
+  });
+};
+
 // ========== 暴露常用方法 ==========
 defineExpose({
   gridRef,
@@ -2492,6 +2520,8 @@ defineExpose({
   getAllData,
   // 纯函数：传入新增/编辑行数组，返回修剪字符串首尾空格后的新数组。
   trimCellValues,
+  // 纯函数：将指定字段的空字符串替换为指定值（默认 null），支持多字段不同值。
+  replaceCellValues,
   // 强制写回常驻编辑器（alwaysEdit）尚未落地的输入（如父组件自定义保存流程前调用）
   flushAlwaysEdit,
   getCheckboxRecords: () => gridRef.value?.getCheckboxRecords?.() || [],

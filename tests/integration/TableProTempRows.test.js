@@ -574,6 +574,47 @@ describe("TablePro 临时新增行在数据重载后的保留", () => {
     t.wrapper.unmount();
   });
 
+  it("replaceCellValues 处理 getAllData 全量数据（含各页临时行）且不写回组件", async () => {
+    const data = makeData(Array.from({ length: 25 }, (_, i) => i + 1));
+    const t = await mountTable(data, { pagination: true });
+
+    t.wrapper.vm.insertRow({ name: "" });
+    await flushPromises();
+    await nextFrame();
+    t.wrapper.findComponent(Pagination).vm.$emit("change", {
+      ...t.wrapper.vm.currentPager,
+      currentPage: 2,
+    });
+    await flushPromises();
+    await nextFrame();
+    await flushPromises();
+    t.wrapper.vm.insertRow({ name: "" });
+    await flushPromises();
+    await nextFrame();
+
+    const allData = t.wrapper.vm.getAllData();
+    expect(allData).toHaveLength(27);
+    const result = t.wrapper.vm.replaceCellValues(allData, "name");
+    expect(result).toHaveLength(27);
+    expect(result).not.toBe(allData);
+    // 两页临时行的 '' 均替换为 null，正式行 name 非空保持原引用
+    const tempRows = result.filter((row) => String(row.id).startsWith("row_"));
+    expect(tempRows.map((row) => row.name)).toEqual([null, null]);
+    const innerTempRows = t.wrapper.vm
+      .getAllData()
+      .filter((row) => String(row.id).startsWith("row_"));
+    tempRows.forEach((row, index) => {
+      expect(row).not.toBe(innerTempRows[index]);
+      // 组件内部临时行数据未被改写
+      expect(innerTempRows[index].name).toBe("");
+    });
+    // 正式行未命中替换，保留原引用
+    expect(result[0]).toBe(allData[0]);
+    expect(result[0].name).toBe("n1");
+    expect(data[0].name).toBe("n1");
+    t.wrapper.unmount();
+  });
+
   it("静态 getAllData 排除当前删除的正式行，取消后恢复原始全量", async () => {
     const t = await mountTable(makeData([1, 2, 3]));
     await t.wrapper.vm.removeRows(t.fullData()[0]);
