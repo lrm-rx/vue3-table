@@ -25,6 +25,7 @@ import {
   addItems,
   removeItems,
   updateItems,
+  setFieldsValue,
   objectToFormData,
 } from "../../src/components/formPro/utils.js";
 
@@ -906,6 +907,235 @@ describe("formPro utils", () => {
       expect(Array.from(fd.keys())).toEqual(["items[0][name]", "items[1][name]"]);
       expect(objectToFormData(null).keys().next().done).toBe(true);
       expect(objectToFormData("str").keys().next().done).toBe(true);
+    });
+  });
+
+  describe("setFieldsValue（批量字段替换纯函数）", () => {
+    it("单字段默认替换为 null：返回新对象，入参不被修改", () => {
+      const data = { name: "张三", age: 1 };
+      const result = setFieldsValue(data, "name");
+      expect(result).toEqual({ name: null, age: 1 });
+      expect(result).not.toBe(data);
+      expect(data).toEqual({ name: "张三", age: 1 });
+    });
+
+    it("字段数组统一替换为指定值；重复字段名无副作用", () => {
+      const data = { a: 1, b: 2, c: 3 };
+      expect(setFieldsValue(data, ["a", "b"], 0)).toEqual({ a: 0, b: 0, c: 3 });
+      expect(setFieldsValue(data, ["a", "a"], 0)).toEqual({ a: 0, b: 2, c: 3 });
+      expect(data).toEqual({ a: 1, b: 2, c: 3 });
+    });
+
+    it("映射对象支持多字段不同值，此时忽略第三个参数", () => {
+      const data = { a: "", b: "", c: "", d: "" };
+      const result = setFieldsValue(
+        data,
+        { a: 0, b: 0, c: "null", d: "null" },
+        999,
+      );
+      expect(result).toEqual({ a: 0, b: 0, c: "null", d: "null" });
+    });
+
+    it("函数值按旧值条件替换，并接收字段名参数", () => {
+      const data = { a: "", b: "已填", c: 0 };
+      const seen = [];
+      const result = setFieldsValue(data, ["a", "b", "c"], (v, field) => {
+        seen.push([field, v]);
+        return v === "" ? null : v;
+      });
+      expect(result).toEqual({ a: null, b: "已填", c: 0 });
+      expect(seen).toEqual([
+        ["a", ""],
+        ["b", "已填"],
+        ["c", 0],
+      ]);
+    });
+
+    it("映射中函数值与常量混用：逐字段独立计算", () => {
+      const data = { a: "", b: "保留", c: 10 };
+      const result = setFieldsValue(data, {
+        a: (v) => (v === "" ? null : v),
+        b: (v) => v,
+        c: 99,
+      });
+      expect(result).toEqual({ a: null, b: "保留", c: 99 });
+    });
+
+    it("不存在的字段一律忽略：不新增键、不触碰原型链属性", () => {
+      const data = { a: 1 };
+      const result = setFieldsValue(data, {
+        a: 2,
+        ghost: 1,
+        constructor: 3,
+        toString: 4,
+      });
+      expect(result).toEqual({ a: 2 });
+      expect(Object.hasOwn(result, "ghost")).toBe(false);
+      // 全部为不存在字段时无任何变更，原样返回入参
+      expect(setFieldsValue(data, ["ghost2"])).toBe(data);
+      expect(setFieldsValue(data, "ghost3")).toBe(data);
+      expect(data).toEqual({ a: 1 });
+    });
+
+    it("已声明但值为 undefined 的键可替换（hasOwn 而非值判定）", () => {
+      const data = { remark: undefined, id: 7 };
+      const result = setFieldsValue(data, { remark: null, id: 8 });
+      expect(result).toEqual({ remark: null, id: 8 });
+    });
+
+    it("点号键按字面处理，不做路径展开", () => {
+      const data = {
+        "profile.remark": "旧备注",
+        profile: { remark: "嵌套不动" },
+      };
+      const result = setFieldsValue(data, "profile.remark", null);
+      expect(result["profile.remark"]).toBeNull();
+      expect(result.profile).toEqual({ remark: "嵌套不动" });
+      expect(result.profile).toBe(data.profile); // 浅拷贝：未变更的嵌套引用共享
+    });
+
+    it("支持对象 / 数组 / falsy 等任意替换值；嵌套引用共享、顶层隔离", () => {
+      const data = { obj: 1, arr: 2, bool: 3, zero: 4, empty: 5 };
+      const objValue = { nested: true };
+      const result = setFieldsValue(data, {
+        obj: objValue,
+        arr: [1, 2],
+        bool: false,
+        zero: 0,
+        empty: "",
+      });
+      expect(result).toEqual({
+        obj: { nested: true },
+        arr: [1, 2],
+        bool: false,
+        zero: 0,
+        empty: "",
+      });
+      expect(result.obj).toBe(objValue); // 纯函数不做响应式包装，按引用写入
+      result.bool = true; // 修改返回对象的顶层键不影响入参
+      expect(data.bool).toBe(3);
+    });
+
+    it("同值全部跳过时原样返回入参引用；空入参同样原样返回", () => {
+      const data = { a: null, b: 0 };
+      expect(setFieldsValue(data, { a: null, b: 0 })).toBe(data);
+      expect(setFieldsValue(data, ["a", "b"], (v) => v)).toBe(data);
+      expect(setFieldsValue(data)).toBe(data);
+      expect(setFieldsValue(data, null)).toBe(data);
+      expect(setFieldsValue(data, [])).toBe(data);
+      expect(setFieldsValue(data, {})).toBe(data);
+    });
+
+    it("data 非对象时原样返回", () => {
+      expect(setFieldsValue(null, "a")).toBeNull();
+      expect(setFieldsValue(undefined, "a")).toBeUndefined();
+      expect(setFieldsValue("str", "a")).toBe("str");
+      expect(setFieldsValue(1, "a")).toBe(1);
+    });
+
+    it("undefined 语义：显式第三参 undefined 走默认 null；映射 / 函数可写入 undefined", () => {
+      const data = { a: 1, b: 2, c: 3 };
+      expect(setFieldsValue(data, "a", undefined).a).toBeNull();
+      const result = setFieldsValue(data, { b: undefined, c: () => undefined });
+      expect(Object.hasOwn(result, "b")).toBe(true);
+      expect(result.b).toBeUndefined();
+      expect(result.c).toBeUndefined();
+      expect(result.a).toBe(1);
+    });
+
+    it("NaN 边界：NaN !== NaN 视为变更产生新对象，值保持 NaN 且入参不变", () => {
+      const data = { a: NaN };
+      const result = setFieldsValue(data, "a", NaN);
+      expect(result).not.toBe(data);
+      expect(Number.isNaN(result.a)).toBe(true);
+      expect(Number.isNaN(data.a)).toBe(true);
+    });
+
+    it("链式调用幂等：对处理结果重复同样操作，无变更返回同引用", () => {
+      const data = { a: "", b: "已填" };
+      const first = setFieldsValue(data, ["a", "b"], (v) =>
+        v === "" ? null : v,
+      );
+      const second = setFieldsValue(first, ["a", "b"], (v) =>
+        v === "" ? null : v,
+      );
+      expect(second).toBe(first); // 第二次无任何变更，原样返回
+      expect(second).toEqual({ a: null, b: "已填" });
+    });
+
+    it("部分字段变更时，未变更的嵌套对象引用共享（结构共享，仅一次浅拷贝）", () => {
+      const data = { a: { x: 1 }, b: { y: 2 }, c: 3 };
+      const result = setFieldsValue(data, "c", 4);
+      expect(result).toEqual({ a: { x: 1 }, b: { y: 2 }, c: 4 });
+      expect(result.a).toBe(data.a);
+      expect(result.b).toBe(data.b);
+      expect(data.c).toBe(3);
+    });
+
+    it("函数替换值抛异常时向上传播，入参仍不被修改", () => {
+      const data = { a: 1, b: 2 };
+      expect(() =>
+        setFieldsValue(data, { a: 9, b: () => { throw new Error("boom"); } }),
+      ).toThrow("boom");
+      expect(data).toEqual({ a: 1, b: 2 }); // 惰性拷贝：异常前的变更只落在未返回的新对象上
+    });
+
+    it("不存在字段的函数替换值不会被执行（先 hasOwn 后求值）", () => {
+      let calls = 0;
+      const result = setFieldsValue({ a: 1 }, ["ghost"], () => {
+        calls++;
+        return 1;
+      });
+      expect(calls).toBe(0);
+      expect(result).toEqual({ a: 1 });
+    });
+
+    it("冻结入参可安全处理：不写入原对象，正常返回新对象", () => {
+      const data = Object.freeze({ a: 1, b: Object.freeze({ x: 2 }) });
+      const result = setFieldsValue(data, "a", 9);
+      expect(result).toEqual({ a: 9, b: { x: 2 } });
+      expect(result.b).toBe(data.b);
+      expect(data.a).toBe(1);
+      // 无变更时直接返回冻结对象本身
+      expect(setFieldsValue(data, "a", 1)).toBe(data);
+    });
+
+    it("__proto__ / constructor 等字段不会污染原型", () => {
+      const data = { a: 1 };
+      const result = setFieldsValue(data, ["__proto__", "constructor"], {
+        polluted: true,
+      });
+      expect(result).toBe(data); // 均非自有键，无变更
+      expect({}.polluted).toBeUndefined();
+      expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    });
+
+    it("非字符串字段名归一化：数字 0、空字符串均可作为字面键", () => {
+      const data = { 0: "zero", "": "empty", a: 1 };
+      expect(setFieldsValue(data, 0, null)).toEqual({
+        0: null,
+        "": "empty",
+        a: 1,
+      });
+      expect(setFieldsValue(data, "", null)).toEqual({
+        0: "zero",
+        "": null,
+        a: 1,
+      });
+      // 数字键不存在时同样忽略
+      expect(setFieldsValue({ a: 1 }, 9, 0)).toEqual({ a: 1 });
+    });
+
+    it("与 objectToFormData 组合：清洗后的 null / undefined 字段不产生 FormData 键", () => {
+      const cleaned = setFieldsValue(
+        { a: "", b: "保留", c: 1 },
+        ["a", "b", "c"],
+        (v) => (v === "" ? null : v),
+      );
+      const fd = objectToFormData(cleaned);
+      expect(fd.has("a")).toBe(false); // null 跳过（需显式清空时请改用 ""）
+      expect(fd.get("b")).toBe("保留");
+      expect(fd.get("c")).toBe("1");
     });
   });
 });

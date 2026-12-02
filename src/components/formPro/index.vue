@@ -53,6 +53,7 @@ import {
   addItems as addItemsConfig,
   removeItems as removeItemsConfig,
   updateItems as updateItemsConfig,
+  setFieldsValue,
   objectToFormData,
 } from "./utils.js";
 import FormBlock from "./FormBlock.vue";
@@ -604,46 +605,6 @@ const trimFormValues = () => {
 };
 
 /**
- * 对外暴露：批量替换指定字段的值（默认替换为 null），返回当前数据快照。
- * 原地写入 formData，父级 v-model / mutable-model 由既有 watcher 自动同步。
- *
- * @param {string|string[]|Object} fields 字段名 / 字段数组 / { 字段: 替换值 } 映射
- *   （多字段替换为不同值时用映射形式，此时第二个参数被忽略）
- * @param {*} [value=null] 替换值；也可为函数 (oldValue, field) => newValue，
- *   用于条件替换——如仅把空字符串改为 null 而保留其他已填值
- * @returns {Object} 替换后的表单数据快照
- *
- * 仅替换 formData 中已存在的键，不存在的字段一律忽略（不会新增键），
- * 避免字段名拼写错误产生「孤儿值」混入提交数据。
- *
- * @example
- * formRef.value.setFieldsValue("a");                       // a → null
- * formRef.value.setFieldsValue(["a", "b"], 0);             // a、b → 0
- * formRef.value.setFieldsValue({ a: 0, b: 0, c: "null" }); // 多字段不同值
- * formRef.value.setFieldsValue(["a", "b"], (v) => (v === "" ? null : v)); // 仅空字符串 → null
- */
-const setFieldsValue = (fields, value = null) => {
-  if (fields == null) return { ...formData };
-  // 归一化为 { 字段: 替换值 } 映射，后续单趟处理
-  const patch =
-    typeof fields === "object" && !Array.isArray(fields)
-      ? fields
-      : Object.fromEntries(
-          (Array.isArray(fields) ? fields : [fields]).map((f) => [f, value]),
-        );
-  for (const [field, replacement] of Object.entries(patch)) {
-    // 仅替换已有键（hasOwn 而非 in：排除原型链上的同名属性）；不存在的字段忽略
-    if (!Object.hasOwn(formData, field)) continue;
-    const prev = formData[field];
-    const next =
-      typeof replacement === "function" ? replacement(prev, field) : replacement;
-    if (prev === next) continue; // 同值跳过：避免多余响应式写入与父级回抛
-    formData[field] = next;
-  }
-  return { ...formData };
-};
-
-/**
  * 对外暴露：对象 → FormData（multipart/form-data 提交）。
  * 不传 source 时默认取 getSubmitData()（已按 hiddenValue 规则改写隐藏字段值）。
  * 文件（File / Blob，含 UploadPro 绑定值里的 { raw: File } 文件项）以二进制 append，
@@ -825,8 +786,9 @@ const ownExposed = {
   getSubmitData,
   // 修剪所有表单项的字符串首尾空格，返回处理后的表单数据快照
   trimFormValues,
-  // 批量替换指定字段的值（默认 null）；支持字段名 / 字段数组 / { 字段: 值 } 映射，
-  // 值为函数时按旧值计算新值（条件替换）；仅替换已有键，不存在的字段忽略，同值跳过
+  // 纯函数：批量替换「传入数据对象」中指定字段的值（默认 null），返回处理后的数据。
+  // 不修改入参与内部 formData、不触发回抛；仅替换已有键，无变更时原样返回入参。
+  // 典型用法：setFieldsValue(getSubmitData(), ['a','b'], v => v === '' ? null : v)
   setFieldsValue,
   // 对象 → FormData（默认取提交数据；File/Blob 以二进制追加，用于 multipart 上传）
   toFormData,

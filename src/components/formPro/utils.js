@@ -841,3 +841,46 @@ export const objectToFormData = (source, options = {}) => {
   appendObjectEntries(fd, "", source, arrayFormat);
   return fd;
 };
+
+/**
+ * 纯函数：批量替换数据对象中指定字段的值（默认 null），返回处理后的数据。
+ * 不修改入参；无任何实际变更时原样返回入参（同引用，避免无谓的下游 watch / diff）。
+ *
+ * @param {Object} data 待处理数据对象（如 getSubmitData() 的结果，或任意对象）
+ * @param {string|string[]|Object} fields 字段名 / 字段数组 / { 字段: 替换值 } 映射
+ *   （多字段替换为不同值时用映射形式，此时第三个参数被忽略）
+ * @param {*} [value=null] 替换值；也可为函数 (oldValue, field) => newValue，
+ *   用于条件替换——如仅把空字符串改为 null 而保留其他已填值
+ * @returns {Object} 处理后的数据：有变更时为浅拷贝新对象，无变更时返回原对象
+ *
+ * 仅替换 data 中已存在的键，不存在的字段一律忽略（不会新增键），
+ * 避免字段名拼写错误产生「孤儿值」混入提交数据。
+ *
+ * @example
+ * setFieldsValue(data, "a");                        // a → null
+ * setFieldsValue(data, ["a", "b"], 0);              // a、b → 0
+ * setFieldsValue(data, { a: 0, b: 0, c: "null" });  // 多字段不同值
+ * setFieldsValue(data, ["a", "b"], (v) => (v === "" ? null : v)); // 仅空字符串 → null
+ */
+export const setFieldsValue = (data, fields, value = null) => {
+  if (!data || typeof data !== "object" || fields == null) return data;
+  // 归一化为 { 字段: 替换值 } 映射，后续单趟处理
+  const patch =
+    typeof fields === "object" && !Array.isArray(fields)
+      ? fields
+      : Object.fromEntries(
+          (Array.isArray(fields) ? fields : [fields]).map((f) => [f, value]),
+        );
+  let result = null; // 惰性浅拷贝：首个真实变更出现时才创建新对象
+  for (const [field, replacement] of Object.entries(patch)) {
+    // 仅替换已有键（hasOwn 而非 in：排除原型链上的同名属性）；不存在的字段忽略
+    if (!Object.hasOwn(data, field)) continue;
+    const prev = data[field];
+    const next =
+      typeof replacement === "function" ? replacement(prev, field) : replacement;
+    if (prev === next) continue; // 同值跳过：不产生变更
+    if (!result) result = { ...data };
+    result[field] = next;
+  }
+  return result ?? data;
+};
