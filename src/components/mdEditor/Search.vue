@@ -481,10 +481,26 @@ defineExpose({ open, close, focus, refresh, next, prev })
 
   &__actions {
     display: inline-flex;
+    flex: 0 0 18px;
+    flex-direction: column;
     align-items: center;
-    gap: 2px;
+    justify-content: center;
+    gap: 0;
+    width: 18px;
+    height: 28px;
     overflow: hidden;
     white-space: nowrap;
+  }
+
+  &__actions &__button {
+    width: 16px;
+    height: 14px;
+    border-radius: 4px;
+
+    svg {
+      width: 10px;
+      height: 10px;
+    }
   }
 
   &__button {
@@ -560,7 +576,7 @@ defineExpose({ open, close, focus, refresh, next, prev })
 
 .base-md-search-actions-enter-active,
 .base-md-search-actions-leave-active {
-  max-width: 52px;
+  max-width: 18px;
   transition:
     max-width 0.18s ease,
     opacity 0.16s ease,
