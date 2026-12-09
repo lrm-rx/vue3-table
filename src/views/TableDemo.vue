@@ -365,7 +365,7 @@ const columns = ref([
   },
   {
     field: "createTime",
-    title: "创建时间创建时间创建时间创建时间创建时间创建时间",
+    title: "创建时间",
     sortable: true,
     filterType: "FilterDateRange",
     editRender: {
