@@ -11,9 +11,11 @@
 import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import MdEditor from '@/components/mdEditor/index.vue'
+import MdEditorSearch from '@/components/mdEditor/Search.vue'
 import { fileToBase64, countMarkdownChars } from '@/components/mdEditor/utils'
 
 // 编辑器内容
+const editorRef = ref()
 const content = ref(`# MdEditor 演示
 
 这是 **md-editor-v3** 二次封装组件的使用示例。
@@ -428,7 +430,12 @@ const clearContent = () => {
         </span>
       </div>
 
+      <div class="md-demo__search">
+        <MdEditorSearch :target="editorRef" />
+      </div>
+
       <MdEditor
+        ref="editorRef"
         v-model="content"
         :read-only="readOnly"
         :disabled="disabled"
@@ -503,6 +510,15 @@ const clearContent = () => {
     b {
       color: #fb7299;
     }
+  }
+
+  &__search {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
   }
 
   &__meta {

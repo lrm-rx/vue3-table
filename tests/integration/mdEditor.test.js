@@ -51,7 +51,7 @@ vi.mock('md-editor-v3', async () => {
       disabled: { type: Boolean, default: false },
       sanitize: { type: Function, default: null },
     },
-    emits: ['update:modelValue', 'onGetCatalog'],
+    emits: ['update:modelValue', 'onGetCatalog', 'onRemount'],
     setup(props, { slots, attrs }) {
       // 真实组件会把 class/style 透传到根元素（如全屏目录的让位 class），
       // 桩组件 inheritAttrs:false，需手动应用 attrs.class/style 保持行为一致
@@ -60,13 +60,17 @@ vi.mock('md-editor-v3', async () => {
           props.modelValue,
           slots.defToolbars?.(),
           slots.defFooters?.(),
-          // 模拟预览滚动容器与标题锚点（[data-line]），供目录组件解析滚动目标
-          h('div', { class: 'md-editor-preview-wrapper' }, [
-            h('h1', { 'data-line': 0 }),
-            h('h2', { 'data-line': 2 }),
-            h('h3', { 'data-line': 3 }),
-            h('h1', { 'data-line': 5 }),
-          ]),
+          // 模拟预览滚动容器、正文搜索根与标题锚点（[data-line]）
+          props.preview
+            ? h('div', { class: 'md-editor-preview-wrapper' }, [
+                h('div', { class: 'md-editor-preview' }, [
+                  h('h1', { 'data-line': 0 }),
+                  h('h2', { 'data-line': 2 }),
+                  h('h3', { 'data-line': 3 }),
+                  h('h1', { 'data-line': 5 }),
+                ]),
+              ])
+            : null,
         ])
     },
   })
@@ -84,7 +88,7 @@ vi.mock('md-editor-v3', async () => {
       language: { type: String, default: '' },
       sanitize: { type: Function, default: null },
     },
-    emits: ['update:modelValue', 'onGetCatalog'],
+    emits: ['update:modelValue', 'onGetCatalog', 'onRemount'],
     setup(props) {
       return () =>
         h('div', { class: 'md-preview-stub md-editor-previewOnly' }, [
@@ -204,6 +208,53 @@ describe('MdEditor 封装组件 —— v-model 与默认 props', () => {
   it('defineExpose 暴露 editorRef 指向底层 MdEditor 实例', () => {
     const wrapper = mountEditor()
     expect(wrapper.vm.editorRef).toBe(stub(wrapper).vm)
+  })
+})
+
+describe('MdEditor —— 预览搜索目标接口', () => {
+  it('编辑模式返回实际 .md-editor-preview 正文根而非滚动 wrapper', () => {
+    const wrapper = mountEditor()
+    const preview = stub(wrapper).element.querySelector('.md-editor-preview')
+    expect(preview).not.toBeNull()
+    expect(wrapper.vm.getPreviewElement()).toBe(preview)
+    expect(wrapper.vm.getPreviewElement()).not.toBe(preview.parentElement)
+  })
+
+  it('只读模式返回 MdPreview 正文根，预览关闭时返回 null', () => {
+    const readonlyWrapper = mountEditor({ readOnly: true })
+    const preview = readonlyWrapper.find('.md-editor-preview').element
+    expect(readonlyWrapper.vm.getPreviewElement()).toBe(preview)
+
+    const noPreviewWrapper = mountEditor({ preview: false })
+    expect(noPreviewWrapper.vm.getPreviewElement()).toBeNull()
+  })
+
+  it('编辑模式 onRemount 通知订阅者，退订后不再通知，业务监听仍保留', () => {
+    const externalListener = vi.fn()
+    const wrapper = mount(MdEditor, {
+      props: { modelValue: '' },
+      attrs: { onOnRemount: externalListener },
+    })
+    const listener = vi.fn()
+    const unsubscribe = wrapper.vm.subscribePreviewRemount(listener)
+
+    stub(wrapper).vm.$emit('onRemount')
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(externalListener).toHaveBeenCalledTimes(1)
+
+    unsubscribe()
+    stub(wrapper).vm.$emit('onRemount')
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(externalListener).toHaveBeenCalledTimes(2)
+  })
+
+  it('只读模式 onRemount 同样通知订阅者', () => {
+    const wrapper = mountEditor({ readOnly: true })
+    const listener = vi.fn()
+    const unsubscribe = wrapper.vm.subscribePreviewRemount(listener)
+    wrapper.findComponent({ name: 'MdPreviewStub' }).vm.$emit('onRemount')
+    expect(listener).toHaveBeenCalledTimes(1)
+    unsubscribe()
   })
 })
 

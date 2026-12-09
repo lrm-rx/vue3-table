@@ -343,9 +343,35 @@ const handleChange = (val) => {
 // 底层组件实例：编辑模式为 MdEditor（便于父组件调用 insert / rerender 等方法），只读模式为 MdPreview
 const mdEditorRef = ref()
 const mdPreviewRef = ref()
+
+/** 当前 Markdown 预览正文根；预览关闭或宿主尚未挂载时返回 null */
+const getPreviewElement = () => {
+  const host = props.readOnly ? mdPreviewRef.value?.$el : mdEditorRef.value?.$el
+  if (!host) return null
+  if (host.classList?.contains('md-editor-preview')) return host
+  return host.querySelector('.md-editor-preview')
+}
+
+// 搜索等外部扩展通过订阅 onRemount 在 DOM 更新后重新获取预览根，避免长期缓存失效节点
+const previewRemountListeners = new Set()
+const notifyPreviewRemount = () => {
+  previewRemountListeners.forEach((listener) => listener())
+}
+const subscribePreviewRemount = (listener) => {
+  if (typeof listener !== 'function') return () => {}
+  previewRemountListeners.add(listener)
+  return () => {
+    previewRemountListeners.delete(listener)
+  }
+}
+
 defineExpose({
   /** 底层 md-editor-v3 实例（仅编辑模式存在；只读模式宿主为 MdPreview） */
   editorRef: mdEditorRef,
+  /** 当前预览正文 DOM，供独立搜索组件等扩展使用 */
+  getPreviewElement,
+  /** 订阅预览重新挂载，返回取消订阅函数 */
+  subscribePreviewRemount,
   /** 切换目录面板显隐；传布尔值直接设置目标状态，缺省则取反当前状态 */
   toggleCatalog: (visible) => {
     catalogOpen.value = typeof visible === 'boolean' ? visible : !catalogOpen.value
@@ -380,6 +406,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  previewRemountListeners.clear()
   fsObserver?.disconnect()
   fsObserver = null
 })
@@ -424,6 +451,7 @@ const fsEditorStyle = computed(() =>
         :language="language"
         :sanitize="resolvedSanitize"
         @on-get-catalog="handleGetCatalog"
+        @on-remount="notifyPreviewRemount"
       />
       <Catalog
         v-if="showCatalog"
@@ -469,6 +497,7 @@ const fsEditorStyle = computed(() =>
         :style="fsEditorStyle"
         @update:model-value="handleChange"
         @on-get-catalog="handleGetCatalog"
+        @on-remount="notifyPreviewRemount"
       >
         <template #defToolbars>
           <Mark />
