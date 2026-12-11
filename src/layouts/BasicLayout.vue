@@ -17,6 +17,7 @@ import {
   Fold,
   Expand,
   Share,
+  FullScreen,
 } from "@element-plus/icons-vue";
 
 const route = useRoute();
@@ -39,6 +40,7 @@ const iconMap = {
   Aim,
   Upload,
   Share,
+  FullScreen,
 };
 
 // 菜单数据：取当前布局下的子路由

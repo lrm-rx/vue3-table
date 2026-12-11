@@ -62,6 +62,12 @@ const routes = [
         meta: { title: "Markdown 编辑器", icon: "EditPen" },
       },
       {
+        path: "dialog-pro",
+        name: "DialogPro",
+        component: () => import("@/views/DialogProDemo.vue"),
+        meta: { title: "对话框 DialogPro", icon: "FullScreen" },
+      },
+      {
         path: "form",
         name: "FormPro",
         component: () => import("@/views/FormProDemo.vue"),
