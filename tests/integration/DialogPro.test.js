@@ -39,12 +39,24 @@ describe('DialogPro', () => {
     expect(dialog.props('draggable')).toBe(true)
     expect(dialog.props('destroyOnClose')).toBe(true)
     expect(wrapper.find('.dialog-pro__title-bar').exists()).toBe(true)
-    expect(wrapper.find('.el-dialog__title').text()).toBe('测试标题')
+    const title = wrapper.find('.el-dialog__title')
+    expect(title.text()).toBe('测试标题')
+    expect(title.element.tagName).toBe('H2')
+    expect(title.attributes('role')).toBeUndefined()
+    expect(title.attributes('aria-level')).toBeUndefined()
     expect(buttons).toHaveLength(2)
     expect(buttons.map((button) => button.text())).toEqual(['取消', '确定'])
     expect(buttons.every((button) => button.props('size') === 'small')).toBe(true)
     expect(buttons[1].props('type')).toBe('primary')
     expect(wrapper.find('.dialog-pro__footer--center').exists()).toBe(true)
+  })
+
+  it('根据 headerAriaLevel 渲染对应级别的语义化标题', async () => {
+    const wrapper = await mountDialog({ props: { headerAriaLevel: '4' } })
+
+    expect(wrapper.find('.el-dialog__title').element.tagName).toBe('H4')
+    await wrapper.setProps({ headerAriaLevel: '8' })
+    expect(wrapper.find('.el-dialog__title').element.tagName).toBe('H6')
   })
 
   it('允许覆盖默认值并透传原生物理属性与普通 attrs', async () => {

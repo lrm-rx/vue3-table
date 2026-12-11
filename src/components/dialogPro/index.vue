@@ -1,22 +1,17 @@
 <script setup>
 import { computed, nextTick, readonly, ref, useAttrs, watch } from 'vue'
-import {
-  ElButton,
-  ElDialog,
-  dialogEmits,
-  dialogProps,
-} from 'element-plus'
+import { ElButton, ElDialog, dialogEmits } from 'element-plus'
 
 defineOptions({ name: 'DialogPro', inheritAttrs: false })
 
 const props = defineProps({
-  ...dialogProps,
+  ...ElDialog.props,
   closeOnClickModal: {
-    ...dialogProps.closeOnClickModal,
+    type: Boolean,
     default: false,
   },
   draggable: {
-    ...dialogProps.draggable,
+    type: Boolean,
     default: true,
   },
   destroyOnClose: {
@@ -71,7 +66,7 @@ const emit = defineEmits([
 const attrs = useAttrs()
 const dialogRef = ref()
 const fullscreenState = ref(props.fullscreen)
-const nativePropNames = Object.keys(dialogProps)
+const nativePropNames = Object.keys(ElDialog.props)
 
 // 使用稳定监听器透传当前及后续版本的原生事件，避免父级重复绑定。
 const toListenerName = (name) => `on${name.charAt(0).toUpperCase()}${name.slice(1)}`
@@ -100,6 +95,10 @@ const fullscreenIcon = computed(() =>
 const fullscreenLabel = computed(() =>
   fullscreenState.value ? '退出全屏' : '切换到全屏',
 )
+const headingTag = computed(() => {
+  const level = Number.parseInt(props.headerAriaLevel, 10) || 2
+  return `h${Math.min(Math.max(level, 1), 6)}`
+})
 
 const resetPosition = () => dialogRef.value?.resetPosition()
 const handleClose = () => dialogRef.value?.handleClose()
@@ -155,14 +154,13 @@ defineExpose({
           <div class="dialog-pro__title-content">
             <slot v-if="$slots.title" name="title" />
             <slot v-else name="header" :close="close" :title-id="titleId" :title-class="titleClass">
-              <span
+              <component
+                :is="headingTag"
                 :id="titleId"
-                :class="titleClass"
-                role="heading"
-                :aria-level="props.headerAriaLevel"
+                :class="[titleClass, 'dialog-pro__title-heading']"
               >
                 {{ props.title }}
-              </span>
+              </component>
             </slot>
           </div>
         </div>
@@ -262,6 +260,11 @@ defineExpose({
     font-weight: 600;
   }
 
+  &__title-heading {
+    margin: 0;
+    font-weight: inherit;
+  }
+
   &__actions {
     display: flex;
     flex: none;
@@ -310,7 +313,7 @@ defineExpose({
     padding-right: 32px;
   }
 
-  .el-dialog__headerbtn {
+  .el-dialog__header > button {
     top: var(--el-dialog-padding-primary, 16px);
     right: var(--el-dialog-padding-primary, 16px);
     display: inline-flex;
