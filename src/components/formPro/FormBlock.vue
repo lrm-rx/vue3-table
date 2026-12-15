@@ -33,6 +33,10 @@ import {
   GRID_COLS,
   resolveVisibleEntries,
   resolveFieldOptions,
+  resolveOptionFieldNames,
+  normalizeFieldOption,
+  isVirtualSelect,
+  normalizeVirtualOptions,
   resolveDynamicControlState,
   resolveGroupTitleStyle,
   resolveVisualRowIndexes,
@@ -185,14 +189,19 @@ const renderItemOptions = (ir, ctx) => {
   const optComp = pickOptionComponent(ir.name);
   if (!optComp) return [];
   const isOptionTag = /select/i.test(ir.name);
-  return optionsList.map((opt) => {
+  // 选项字段名映射（itemRender.fieldNames）只解析一次，避免逐项重复归一化配置；
+  // 字符串等标量选项与自定义字段名对象都在同一趟 map 内归一化，不额外拷贝数组。
+  const fieldNames = resolveOptionFieldNames(ir.fieldNames);
+  return optionsList.map((raw, index) => {
+    const opt = normalizeFieldOption(raw, fieldNames);
+    if (!opt) return null;
     // el-option 使用 value 作为值；radio/checkbox 保留 label 兼容旧版本。
     const optProps = isOptionTag
       ? { value: opt.value, label: opt.label }
       : { label: opt.value, value: opt.value };
     return h(
       optComp,
-      { key: opt.value, ...optProps, ...opt.props },
+      { key: opt.value ?? index, ...optProps, ...opt.props },
       () => (isOptionTag ? undefined : opt.label),
     );
   });
@@ -218,7 +227,31 @@ const renderByItemRender = (ir, item, ctx) => {
   const dynState = resolveDynamicControlState(item, ctx);
   if (dynState.disabled) bindProps.disabled = true;
   if (dynState.readonly) bindProps.readonly = true;
-  const children = renderItemOptions(ir, ctx);
+  // 虚拟滚动下拉（ElSelectV2）：选项必须通过 props.options 传入，且只接受对象数组，
+  // 不接受 el-option 子节点。itemRender.options 配置后接管（含空数组，语义与 optionsSource
+  // 一致）；未配置时沿用用户原生的 itemRender.props.options；两者都没有时兜底空数组——
+  // options 是 ElSelectV2 的必填 prop，缺失会导致组件内部断言失败、整页渲染中断。
+  const virtualSelect = isVirtualSelect(ir.name);
+  if (virtualSelect) {
+    const rawOptions = isRef(ir.options) ? ir.options.value : ir.options;
+    if (rawOptions == null) {
+      bindProps.options = ir.props?.options ?? [];
+    } else {
+      const list = resolveFieldOptions(rawOptions, ctx);
+      const normalized = normalizeVirtualOptions(list, ir.fieldNames);
+      bindProps.options = normalized;
+      // 归一化返回新数组 = 选项已标准化为 label / value（自定义 fieldNames 或标量选项）：
+      // 此时覆盖 ElSelectV2 原生的字段映射，保证 fieldNames 优先于 itemRender.props.props
+      if (normalized !== list) {
+        bindProps.props = {
+          ...(ir.props?.props || {}),
+          label: "label",
+          value: "value",
+        };
+      }
+    }
+  }
+  const children = virtualSelect ? [] : renderItemOptions(ir, ctx);
   let node = h(comp, bindProps, children.length ? () => children : undefined);
   if (ir.events && typeof ir.events === "object") {
     const ev = {};
@@ -430,6 +463,9 @@ const renderFieldEntry = (entry, idx) => {
       prop: item.prop,
       required,
       rules: item.rules,
+      // 项级 label 宽度：el-form-item 的 label-width 优先级高于 el-form 的 labelWidth
+      // （未配置时为 undefined，自动回退表单级）；itemProps.labelWidth 仍可覆盖
+      labelWidth: item.labelWidth,
       ...item.itemProps,
     },
     {
@@ -506,6 +542,12 @@ const renderInsertEntry = (entry) => {
   // 始终用 el-col 包裹：保证 span=24 时内容（如表格）能撑满整行宽度
   return <ElCol span={span}>{content}</ElCol>;
 };
+
+// 换行占位条目（item.newline）：整行、零高度的空 el-col，仅用于把后续 el-col
+// 挤到下一可视行；不改变任何 item 的 span（占位宽度），也不产生可见间距。
+const renderBreakEntry = () => (
+  <ElCol span={GRID_COLS} class="form-pro__col--break" />
+);
 
 // —— 分组展开/折叠过渡动画 ——
 // 采用 CSS grid-template-rows: 0fr → 1fr 技巧实现高度平滑过渡：
@@ -635,6 +677,7 @@ const render = () => {
   const colNodes = entries.value.map((e, idx) => {
     if (e.kind === "field") return renderFieldEntry(e, idx);
     if (e.kind === "collapseNode") return renderCollapseNode(e);
+    if (e.kind === "break") return renderBreakEntry();
     return renderInsertEntry(e);
   });
   const row = (
@@ -784,6 +827,15 @@ defineExpose({ entries });
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+// 换行占位列（item.newline）：整行、零高度、无内边距/边框，仅用于强制后续 el-col
+// 换到下一可视行；自身不占据垂直空间，不改变任何 item 的 span（宽度）。
+// 边框模式（.form-pro--border）下不绘制网格线，见 index.vue。
+:deep(.form-pro__col--break) {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 :deep(.form-pro__collapse-btn) {

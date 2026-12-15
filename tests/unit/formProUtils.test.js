@@ -19,6 +19,10 @@ import {
   deriveDefaultValue,
   buildInitialData,
   resolveFieldOptions,
+  resolveOptionFieldNames,
+  normalizeFieldOption,
+  isVirtualSelect,
+  normalizeVirtualOptions,
   resolveGroupTitleStyle,
   resolveVisualRowIndexes,
   collectTipRows,
@@ -332,6 +336,26 @@ describe("formPro utils", () => {
       expect(entries[0].required).toBe(true);
       expect(entries[1].required).toBe(false);
     });
+    it("item.newline：本项前置整行换行条目，本项 span 保持不变", () => {
+      const entries = resolveVisibleEntries(
+        [
+          { prop: "a", span: 8 },
+          { prop: "b", span: 8, newline: true },
+        ],
+        { formSpan: 8 },
+      );
+      expect(entries.map((e) => e.kind)).toEqual(["field", "break", "field"]);
+      expect(entries[1].span).toBe(GRID_COLS);
+      // 换行不改变本项占位宽度
+      expect(entries[2].span).toBe(8);
+    });
+    it("item.newline 但字段被隐藏时不产生空行", () => {
+      const entries = resolveVisibleEntries(
+        [{ prop: "a", newline: true, visible: false }, { prop: "b" }],
+        { formSpan: 8 },
+      );
+      expect(entries.map((e) => e.kind)).toEqual(["field"]);
+    });
   });
 
   describe("隐藏字段值改写（isHiddenByVisibility / collectHiddenValueOverrides）", () => {
@@ -488,6 +512,155 @@ describe("formPro utils", () => {
       expect(resolveFieldOptions(null)).toEqual([]);
       expect(resolveFieldOptions("abc")).toEqual([]);
       expect(resolveFieldOptions(42)).toEqual([]);
+    });
+  });
+
+  describe("选项字段名映射与字符串选项（fieldNames / normalize）", () => {
+    it("resolveOptionFieldNames：未配置/非法配置回退标准 label、value", () => {
+      expect(resolveOptionFieldNames(undefined)).toEqual({
+        label: "label",
+        value: "value",
+      });
+      expect(resolveOptionFieldNames("name")).toEqual({
+        label: "label",
+        value: "value",
+      });
+      expect(resolveOptionFieldNames({})).toEqual({
+        label: "label",
+        value: "value",
+      });
+    });
+    it("resolveOptionFieldNames：支持只自定义一侧，另一侧回退默认", () => {
+      expect(resolveOptionFieldNames({ label: "name" })).toEqual({
+        label: "name",
+        value: "value",
+      });
+      expect(resolveOptionFieldNames({ label: "name", value: "id" })).toEqual({
+        label: "name",
+        value: "id",
+      });
+    });
+    it("字符串 / 数字等标量选项：label = value = 原值", () => {
+      expect(normalizeFieldOption("广东")).toEqual({
+        label: "广东",
+        value: "广东",
+        props: undefined,
+      });
+      expect(normalizeFieldOption(3)).toEqual({
+        label: 3,
+        value: 3,
+        props: undefined,
+      });
+    });
+    it("标准对象选项：保留 label / value / props；null 选项返回 null", () => {
+      expect(
+        normalizeFieldOption({
+          label: "P8",
+          value: "p8",
+          props: { disabled: true },
+        }),
+      ).toEqual({ label: "P8", value: "p8", props: { disabled: true } });
+      expect(normalizeFieldOption(null)).toBeNull();
+      expect(normalizeFieldOption(undefined)).toBeNull();
+    });
+    it("自定义字段名：按 fieldNames 取值（接口数据 { name, id }）", () => {
+      const names = resolveOptionFieldNames({ label: "name", value: "id" });
+      expect(normalizeFieldOption({ name: "王主管", id: "wang" }, names)).toEqual({
+        label: "王主管",
+        value: "wang",
+        props: undefined,
+      });
+    });
+    it("自定义字段名缺失时回退标准字段名", () => {
+      const names = resolveOptionFieldNames({ label: "name", value: "id" });
+      expect(normalizeFieldOption({ label: "李经理", value: "li" }, names)).toEqual({
+        label: "李经理",
+        value: "li",
+        props: undefined,
+      });
+    });
+  });
+
+  describe("虚拟滚动下拉选项（ElSelectV2）", () => {
+    it("isVirtualSelect：识别 ElSelectV2 / el-select-v2，普通下拉不命中", () => {
+      expect(isVirtualSelect("ElSelectV2")).toBe(true);
+      expect(isVirtualSelect("el-select-v2")).toBe(true);
+      expect(isVirtualSelect("ElSelect")).toBe(false);
+      expect(isVirtualSelect(undefined)).toBe(false);
+    });
+
+    it("默认字段名 + 对象选项：原样返回同一数组引用（零拷贝）", () => {
+      const opts = [
+        { label: "A", value: "a" },
+        { label: "B", value: "b" },
+      ];
+      expect(normalizeVirtualOptions(opts)).toBe(opts);
+    });
+
+    it("标量选项：转为 { label, value } 对象（重复调用命中缓存）", () => {
+      const opts = ["甲", "乙"];
+      const first = normalizeVirtualOptions(opts);
+      expect(first).toEqual([
+        { label: "甲", value: "甲" },
+        { label: "乙", value: "乙" },
+      ]);
+      expect(normalizeVirtualOptions(opts)).toBe(first);
+      // 不修改原数组
+      expect(opts).toEqual(["甲", "乙"]);
+    });
+
+    it("自定义字段名：补齐 label / value 并保留 disabled 等其它字段", () => {
+      const opts = [
+        { name: "王主管", id: "wang" },
+        { name: "李经理", id: "li", disabled: true },
+      ];
+      const list = normalizeVirtualOptions(opts, {
+        label: "name",
+        value: "id",
+      });
+      expect(list).toEqual([
+        { name: "王主管", id: "wang", label: "王主管", value: "wang" },
+        { name: "李经理", id: "li", disabled: true, label: "李经理", value: "li" },
+      ]);
+      // 不修改原数组
+      expect(opts[0]).toEqual({ name: "王主管", id: "wang" });
+    });
+
+    it("null / undefined 选项剔除；空数组返回空数组", () => {
+      const list = normalizeVirtualOptions([null, "甲", undefined]);
+      expect(list).toEqual([{ label: "甲", value: "甲" }]);
+      expect(normalizeVirtualOptions([])).toEqual([]);
+      expect(normalizeVirtualOptions(undefined)).toEqual([]);
+    });
+
+    it("数组长度变化时缓存失效并重新归一化", () => {
+      const opts = ["甲"];
+      expect(normalizeVirtualOptions(opts)).toEqual([{ label: "甲", value: "甲" }]);
+      opts.push("乙");
+      expect(normalizeVirtualOptions(opts)).toEqual([
+        { label: "甲", value: "甲" },
+        { label: "乙", value: "乙" },
+      ]);
+    });
+
+    it("原地修改选项字段后缓存失效（不会返回过期 label / value）", () => {
+      const opts = [{ name: "旧名", id: "a" }];
+      const names = { label: "name", value: "id" };
+      const first = normalizeVirtualOptions(opts, names);
+      expect(first[0].label).toBe("旧名");
+      opts[0].name = "新名";
+      const second = normalizeVirtualOptions(opts, names);
+      expect(second).not.toBe(first);
+      expect(second[0]).toMatchObject({ label: "新名", value: "a" });
+    });
+
+    it("未修改时命中缓存返回同一引用；零拷贝结果与源数组同步", () => {
+      const objects = [{ label: "A", value: "a" }];
+      expect(normalizeVirtualOptions(objects)).toBe(objects);
+      const mapped = [{ name: "A", id: "a" }];
+      const names = { label: "name", value: "id" };
+      const first = normalizeVirtualOptions(mapped, names);
+      expect(normalizeVirtualOptions(mapped, names)).toBe(first);
     });
   });
 
@@ -753,6 +926,18 @@ describe("formPro utils", () => {
     it("span=24 的整行项独占一行", () => {
       const entries = [{ span: 24 }, { span: 24 }];
       expect(resolveVisualRowIndexes(entries)).toEqual([0, 1]);
+    });
+    it("换行条目（item.newline）使后续项另起一行", () => {
+      const entries = resolveVisibleEntries(
+        [
+          { prop: "a", span: 8 },
+          { prop: "b", span: 8, newline: true },
+          { prop: "c", span: 8 },
+        ],
+        { formSpan: 8 },
+      );
+      // [field a, break, field b, field c] → b 与 c 同在换行后的新行
+      expect(resolveVisualRowIndexes(entries)).toEqual([0, 1, 2, 2]);
     });
     it("跨多行连续划分（行号单调递增）", () => {
       const entries = [

@@ -76,10 +76,12 @@ const items = ref([
 | `prop` | 绑定 formData 的字段名（无 prop 即为「插入项」） |
 | `label` | 标签 |
 | `span` | 栅格占位（覆盖表单级） |
+| `labelWidth` | 项级 label 宽度（`'120px'` 或数字 `120`，同 `el-form-item` 的 `label-width`），**优先级高于** el-form 的 `labelWidth`（即表单级/default 值）；`label-position="top"` 时不生效（与 el-form-item 一致）。也可用 `itemProps.labelWidth` 覆盖 |
+| `newline` | 另起一行：本项从新的一可视行开始，`span`（占位宽度）保持不变，不会被拉成全行宽；仅在其前面插入零高度的整行占位，因此不产生额外垂直间距（`border` 表格模式下该占位不绘制网格线）。条件显隐（`visible`/`visibleMethod`）隐藏时不产生空行 |
 | `rules` | 单字段校验规则 |
 | `tip` | 填写/选择提示：位于「校验错误提示」同一位置（控件下方），颜色为 success 主色调；字段未校验不通过时一直显示，校验失败则隐藏、让位给错误提示 |
 | `defaultValue` | 该字段固定默认值（autoFill 时优先级最高） |
-| `itemRender` | `{ name, props, options, events }` 渲染内置控件（ElInput/ElSelect/.../UploadPro）。`options` 支持三种形态：①静态数组 `[{label,value}]`；②函数 `(ctx)=>Option[]`（ctx.data 为当前表单数据，用于**级联联动**）；③响应式 ref（用于**后端异步返回**，数据到位自动重渲染）。`events` 键为组件 **emits 事件名**（如 ElInput 的 `blur`/`focus`/`input`/`change`，ElSelect 的 `change`/`visible-change`），回调接收组件 emit 的**原始参数**（如 blur 为原生 FocusEvent、change 为选中值）；仅组件声明 emits 的事件可监听（ElInput 不 emit `click` 之类）。内置 `UploadPro` 上传控件见 §12 |
+| `itemRender` | `{ name, props, options, events, fieldNames }` 渲染内置控件（ElInput/ElSelect/.../UploadPro）。`options` 支持四种形态：①静态数组 `[{label,value}]`（也支持纯字符串/数字数组 `['甲','乙']`，此时 label = value）；②函数 `(ctx)=>Option[]`（ctx.data 为当前表单数据，用于**级联联动**）；③响应式 ref（用于**后端异步返回**，数据到位自动重渲染）；④由 `optionsSource` 拉取（见 §14，走同一渲染路径，`fieldNames` 映射与字符串选项同样生效）。`fieldNames` 为选项字段名映射 `{ label, value }`（接口字段不是 label/value 时使用，如 `{ label: 'name', value: 'id' }`，见 §7）。`events` 键为组件 **emits 事件名**（如 ElInput 的 `blur`/`focus`/`input`/`change`，ElSelect 的 `change`/`visible-change`），回调接收组件 emit 的**原始参数**（如 blur 为原生 FocusEvent、change 为选中值）；仅组件声明 emits 的事件可监听（ElInput 不 emit `click` 之类）。内置 `UploadPro` 上传控件见 §12 |
 | `render(ctx, h)` | JSX 自定义渲染控件，`ctx = { value, prop, data }`（ctx 在前；h 仅在需要手写 VNode 时使用，JSX 中可省略） |
 | `slot` | 引用外部具名插槽渲染（字段控件 / 插入项 / 分组标题扩展区） |
 | `prefix` / `suffix` | 控件**前后缀**（在控件前/后渲染文本或元素，非 label 区域）。支持两种形态：①字符串 → 纯文本（如 `"￥"`、`"个"`）；②函数 `(ctx, h) => VNode`，`ctx = { value, prop, data }`，可读取当前值实现动态文本（见 §10） |
@@ -357,7 +359,63 @@ const items = ref([
 { label: "P8（专家）", value: "p8", props: { disabled: true } }
 ```
 
-> 完整可运行示例见 [FormProDemo.vue](../../../views/FormProDemo.vue)（`level` 演示 ref 异步、`province→city` 演示函数级联）；纯函数 `resolveFieldOptions` 的单测见 `tests/unit/formProUtils.test.js`。
+### 纯字符串选项 / 自定义字段名（fieldNames）
+
+两种常见「非常规 options」都无需转换数据，直接配置即可：
+
+```js
+// ① 纯字符串（或数字）数组：每项即 label = value
+{ prop: "province", label: "省份", itemRender: { name: "ElSelect", options: ["广东", "浙江"] } }
+
+// ② 接口字段不是 label / value：用 fieldNames 声明映射
+{
+  prop: "type",
+  label: "类型",
+  itemRender: {
+    name: "ElSelect",
+    fieldNames: { label: "text", value: "code" },
+    options: [
+      { text: "个人", code: "personal" },
+      { text: "企业", code: "company" },
+    ],
+  },
+}
+```
+
+- `fieldNames` 只影响渲染取值，不修改原数组；`{ label: 'name', value: 'id' }` 可省略未自定义的一侧（缺省回退 `label` / `value`）；
+- 目标字段缺失时回退标准字段名，`props` 仍原样透传给选项组件；
+- 静态数组、函数、ref 异步、`optionsSource`（§14）四条路径共用同一归一化逻辑，**远程选项同样支持字符串与自定义字段名**：
+  ```js
+  optionsSource: { deps: ["enabled"], when: (d) => d.enabled, fetch: () => api.approvers() },
+  // api.approvers() → [{ name: "王主管", id: "wang" }]
+  itemRender: { name: "ElSelect", fieldNames: { label: "name", value: "id" } },
+  ```
+
+### 虚拟滚动下拉 ElSelectV2
+
+`ElSelectV2` 的选项不走子节点，而是必填 prop `props.options`（只接受对象数组）。FormPro 已把它纳入同一套选项能力：
+
+```js
+{
+  prop: "city",
+  label: "城市",
+  itemRender: {
+    name: "ElSelectV2",
+    fieldNames: { label: "name", value: "id" }, // 接口字段映射
+    props: { placeholder: "请选择城市", filterable: true }, // 其余 props 照常透传
+    options: cityOptions, // 静态 / 函数 / ref 均可
+  },
+}
+```
+
+- `itemRender.options`（静态数组、函数、ref、`optionsSource` 远程结果）会被归一化为对象数组后自动写入 `props.options`，`fieldNames` 与纯字符串选项同样生效；
+- `fieldNames` **优先于** ElSelectV2 原生的 `itemRender.props.props` 字段映射：只要配置了 `itemRender.options` 且选项被标准化（自定义 `fieldNames` 或字符串选项），FormPro 会把原生映射中的 `label` / `value` 覆盖为 `label` / `value`（其余映射如 `disabled` 保留），避免两套映射冲突导致选项显示空白；
+- 未配置 `itemRender.options` 时，完全沿用你写在 `itemRender.props.options` 里的原生数据（含 `props.props` 映射），不做任何处理；
+- 归一化结果按「原数组引用 + 字段名映射」缓存，命中前会逐项只读校验 `label` / `value`（原地修改选项字段同样会重新归一化，不会读到过期数据），默认配置下**直接复用原数组、零拷贝**；大列表请传稳定引用（数组常量 / ref），避免每次 render 产生新数组导致缓存失效；
+- 多选（`props.multiple: true`）时请显式设置 `defaultValue: []`——否则 autoFillDefaults 会按文本控件推导出空字符串；
+- 虚拟滚动由 ElSelectV2 自身负责（`height` 下拉高度默认 274px、`itemHeight` 行高默认 34px，行高不固定时用 `estimatedOptionHeight`）。
+
+> 完整可运行示例见 [FormProDemo.vue](../../../views/FormProDemo.vue)（`level` 演示 ref 异步、`province→city` 演示函数级联、`province` 演示字符串选项、`type` 演示 `fieldNames`、`cityV2` 演示 ElSelectV2 虚拟滚动 + `fieldNames`）与 [FormProLinkageDemo.vue](../../../views/FormProLinkageDemo.vue)（`approver` 演示远程选项的 `fieldNames` 映射）；纯函数 `resolveFieldOptions` / `resolveOptionFieldNames` / `normalizeFieldOption` / `normalizeVirtualOptions` 的单测见 `tests/unit/formProUtils.test.js`。
 
 ---
 

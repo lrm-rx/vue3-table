@@ -228,6 +228,154 @@ export const resolveFieldOptions = (options, ctx = {}) => {
   return [];
 };
 
+/** 选项默认字段名（标准 { label, value } 结构） */
+const DEFAULT_OPTION_FIELDS = { label: "label", value: "value" };
+
+/**
+ * 解析 itemRender.fieldNames：自定义选项的 label / value 字段名。
+ * 接口返回的数据字段常不是 label / value（如 { name, id }），映射后可直接作为选项渲染：
+ *   itemRender: { name: 'ElSelect', fieldNames: { label: 'name', value: 'id' } }
+ * 静态 / 函数 / ref / optionsSource 拉取的选项走同一渲染路径，映射一并生效。
+ * 未配置（或某项字段名为空）时回退默认 'label' / 'value'。
+ *
+ * @param {Object} fieldNames { label?: string, value?: string }
+ * @returns {{ label: string, value: string }} 归一化后的字段名
+ */
+export const resolveOptionFieldNames = (fieldNames) => {
+  if (!isPlainObject(fieldNames)) return DEFAULT_OPTION_FIELDS;
+  return {
+    label: fieldNames.label || DEFAULT_OPTION_FIELDS.label,
+    value: fieldNames.value || DEFAULT_OPTION_FIELDS.value,
+  };
+};
+
+/**
+ * 归一化单个选项为 { label, value, props }，供渲染层统一消费：
+ *   - 标量（字符串 / 数字等）→ label = value = 原值（options: ['甲', '乙'] 直接可用）；
+ *   - 对象 → 按 fieldNames 取 label / value，目标字段缺失时回退标准字段名；
+ *     props 原样透传给 el-option / el-radio / el-checkbox（如 disabled）。
+ * null / undefined 返回 null（渲染层忽略该选项）。
+ *
+ * @param {*}      option     原始选项（标量或对象）
+ * @param {Object} [fieldNames] resolveOptionFieldNames 的返回值（已归一化的字段名）
+ * @returns {{ label: *, value: *, props: Object|undefined } | null}
+ */
+export const normalizeFieldOption = (
+  option,
+  fieldNames = DEFAULT_OPTION_FIELDS,
+) => {
+  if (option === null || option === undefined) return null;
+  if (typeof option !== "object") {
+    return { label: option, value: option, props: undefined };
+  }
+  return {
+    label: option[fieldNames.label] ?? option.label,
+    value: option[fieldNames.value] ?? option.value,
+    props: option.props,
+  };
+};
+
+/** 虚拟滚动下拉（ElSelectV2）名称判定：ElSelectV2 / el-select-v2 等 */
+export const isVirtualSelect = (name) => /select-?v2/i.test(String(name ?? ""));
+
+// 虚拟滚动选项归一化缓存：原始数组 → { signature, length, list }。
+// 大列表（虚拟滚动的典型场景）每次 render 都重新拷贝对象代价高，命中缓存时 O(1)；
+// 字段名映射变化（signature）或数组长度变化（原地增删）时重新归一化。
+const virtualOptionsCache = new WeakMap();
+
+/**
+ * 单趟归一化为虚拟滚动下拉要求的「对象数组」（ElSelectV2 只接受对象选项）：
+ *   - 默认字段名 + 对象选项：整体复用原数组（零拷贝，不产生新对象）；
+ *   - 自定义字段名：复制选项并补齐 label / value（保留 disabled 等其它字段）；
+ *   - 标量（字符串 / 数字）：转为 { label: v, value: v }；
+ *   - null / undefined 项剔除。
+ */
+const buildVirtualOptions = (options, labelKey, valueKey) => {
+  const defaultKeys = labelKey === "label" && valueKey === "value";
+  const out = new Array(options.length);
+  let changed = false;
+  for (let i = 0; i < options.length; i++) {
+    const raw = options[i];
+    if (defaultKeys && raw !== null && typeof raw === "object") {
+      out[i] = raw; // 默认字段名 + 对象：原样复用
+      continue;
+    }
+    changed = true;
+    if (raw === null || raw === undefined) {
+      out[i] = null;
+    } else if (typeof raw === "object") {
+      out[i] = {
+        ...raw,
+        label: raw[labelKey] ?? raw.label,
+        value: raw[valueKey] ?? raw.value,
+      };
+    } else {
+      out[i] = { label: raw, value: raw };
+    }
+  }
+  return changed ? out.filter(Boolean) : options;
+};
+
+/**
+ * 校验缓存的归一化结果是否仍与当前数组内容一致：
+ * O(n) 只读比较（不产生新对象、不复制数组），逐项读取自定义字段，
+ * 因此原地修改某个选项的 label / value 也能被识别（并建立响应式依赖）。
+ */
+const isVirtualOptionsFresh = (options, labelKey, valueKey, cached) => {
+  const list = cached.list;
+  if (list.length !== options.length) return false;
+  for (let i = 0; i < options.length; i++) {
+    const raw = options[i];
+    const item = list[i];
+    if (item === raw) continue; // 同一引用（零拷贝项）：天然同步
+    if (raw === null || raw === undefined || !item) return false;
+    if (typeof raw !== "object") {
+      if (item.label !== raw || item.value !== raw) return false;
+      continue;
+    }
+    if (
+      (raw[labelKey] ?? raw.label) !== item.label ||
+      (raw[valueKey] ?? raw.value) !== item.value
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * 归一化选项数组为 ElSelectV2 可直接使用的对象数组（带缓存）。
+ * 默认配置（对象选项 + 标准 label/value）下原样返回入参数组，零拷贝、零额外开销；
+ * 仅自定义字段名或标量选项时才复制（归一化结果按数组引用缓存）。
+ *
+ * @param {Array}  options     resolveFieldOptions 的结果
+ * @param {Object} [fieldNames] itemRender.fieldNames
+ * @returns {Array} 归一化后的选项数组（默认配置下即原数组引用）
+ */
+export const normalizeVirtualOptions = (options, fieldNames) => {
+  if (!Array.isArray(options) || options.length === 0) return [];
+  const { label: labelKey, value: valueKey } =
+    resolveOptionFieldNames(fieldNames);
+  const signature = `${labelKey}|${valueKey}`;
+  const cached = virtualOptionsCache.get(options);
+  if (cached && cached.signature === signature) {
+    // 零拷贝结果即入参数组本身，永远与源同步；映射结果需逐项校验是否被原地修改
+    if (
+      cached.zeroCopy ||
+      isVirtualOptionsFresh(options, labelKey, valueKey, cached)
+    ) {
+      return cached.list;
+    }
+  }
+  const list = buildVirtualOptions(options, labelKey, valueKey);
+  virtualOptionsCache.set(options, {
+    signature,
+    zeroCopy: list === options,
+    list,
+  });
+  return list;
+};
+
 /**
  * 根据字段项的控件类型推导一个「合理的空默认值」，避免用户逐个声明 ""。
  * 推导规则（基于 itemRender.name，忽略大小写）：
@@ -380,6 +528,8 @@ export const flattenFormBlocks = (blocks = []) => {
  * 直接用于渲染：隐藏项被排除，后续项自然前移（el-col 流式布局自动回流）。
  *
  * 返回的每个条目带解析后的 span，供渲染层直接使用。
+ * kind：field（字段项）/ insert（插入项）/ collapseNode（折叠触发节点）/
+ *       break（item.newline 产生的换行占位条目，span 恒为整行、渲染为零高度 el-col）。
  */
 export const resolveVisibleEntries = (
   blockItems = [],
@@ -408,6 +558,9 @@ export const resolveVisibleEntries = (
     }
     // 字段项
     if (isItemVisible(item, { data, onlyRequired, formRules })) {
+      // item.newline：本项另起一行。采用「整行零高度占位条目」强制 flex 换行，
+      // 本项 span（占位宽度）保持不变，仅改变其在可视行中的起始位置。
+      if (item.newline) out.push({ kind: "break", item, span: GRID_COLS });
       out.push({
         kind: "field",
         item,

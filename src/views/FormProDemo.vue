@@ -100,6 +100,7 @@ const fetchLevels = () =>
 
 // 模拟技能列表：异步加载，用于演示「ref 异步 + filterable 可搜索 + 编辑回填」
 const skillOptions = ref([]);
+
 const fetchSkills = () =>
   new Promise((resolve) => {
     setTimeout(() => {
@@ -120,6 +121,12 @@ onMounted(async () => {
   levelOptions.value = levels;
   skillOptions.value = skills;
 });
+
+// 虚拟滚动下拉（ElSelectV2）示例数据：1000 条，接口字段为 name / id（配合 fieldNames 映射）
+const virtualCityOptions = Array.from({ length: 1000 }, (_, i) => ({
+  name: `城市 ${i + 1}`,
+  id: `city-${i + 1}`,
+}));
 
 // 级联联动数据一：省份 → 城市
 const cityMap = {
@@ -245,6 +252,8 @@ const items = ref([
     prop: "name",
     label: "姓名",
     titleBold: true,
+    // 项级 labelWidth：优先级高于 el-form 的 labelWidth（本页表单级为 100px）
+    labelWidth: "140px",
     titlePrefixTip: "请输入真实姓名",
     tip: "请输入 2-20 位字符的真实姓名（modelModifiers.trim：回写自动去首尾空格）",
     // v-model 修饰符：配置式渲染无法写 v-model.trim，用 modelModifiers 声明
@@ -295,12 +304,13 @@ const items = ref([
   {
     prop: "gender",
     label: "性别",
-    tip: "请选择与本人身份证件一致的性别",
+    tip: "fieldNames 对单选同样生效：接口字段 text/code 映射为 label/value",
     itemRender: {
       name: "ElRadioGroup",
+      fieldNames: { label: "text", value: "code" },
       options: [
-        { label: "男", value: "male" },
-        { label: "女", value: "female" },
+        { text: "男", code: "male" },
+        { text: "女", code: "female" },
       ],
     },
   },
@@ -325,6 +335,9 @@ const items = ref([
   {
     prop: "enabled",
     label: "是否启用",
+    // 另起一行：本项从新的一可视行开始，span（占位宽度）保持不变
+    newline: true,
+    tip: "newline: true —— 本项另起一行，仍只占 1/3 行宽（span 不变）",
     itemRender: { name: "ElSwitch" },
   },
   // 插入项：在表单项之间插入自定义内容（render = JSX）
@@ -341,13 +354,15 @@ const items = ref([
   {
     prop: "type",
     label: "类型",
-    tip: "选择「企业」后将展开公司名称填写项",
+    tip: "选择「企业」后将展开公司名称填写项（选项字段名非 label/value，用 fieldNames 映射）",
     itemRender: {
       name: "ElSelect",
       props: { placeholder: "请选择类型" },
+      // 接口返回的字段名不是 label/value 时，用 fieldNames 声明映射（远程 options 同样生效）
+      fieldNames: { label: "text", value: "code" },
       options: [
-        { label: "个人", value: "personal" },
-        { label: "企业", value: "company" },
+        { text: "个人", code: "personal" },
+        { text: "企业", code: "company" },
       ],
     },
   },
@@ -460,14 +475,15 @@ const items = ref([
   {
     prop: "hobbies",
     label: "爱好",
-    tip: "可多选，最多选择 3 项",
+    tip: "fieldNames 对多选同样生效：接口字段 title/id 映射为 label/value；最多选择 3 项",
     itemRender: {
       name: "ElCheckboxGroup",
+      fieldNames: { label: "title", value: "id" },
       options: [
-        { label: "阅读", value: "read" },
-        { label: "运动", value: "sport" },
-        { label: "音乐", value: "music" },
-        { label: "旅行", value: "travel" },
+        { title: "阅读", id: "read" },
+        { title: "运动", id: "sport" },
+        { title: "音乐", id: "music" },
+        { title: "旅行", id: "travel" },
       ],
     },
   },
@@ -476,15 +492,12 @@ const items = ref([
   {
     prop: "province",
     label: "省份",
-    tip: "选择省份后，城市选项将联动更新",
+    tip: "选项为纯字符串数组（label 与 value 同值）；选择后城市选项联动更新",
     itemRender: {
       name: "ElSelect",
       props: { placeholder: "请选择省份" },
-      options: [
-        { label: "广东", value: "广东" },
-        { label: "浙江", value: "浙江" },
-        { label: "江苏", value: "江苏" },
-      ],
+      // options 支持字符串数组：每项即 label = value
+      options: ["广东", "浙江", "江苏"],
       events: { change: () => (formData.value.city = "") },
     },
   },
@@ -547,6 +560,38 @@ const items = ref([
       name: "ElSelect",
       props: { placeholder: "请选择技能", filterable: true, clearable: true },
       options: skillOptions,
+    },
+  },
+  // 虚拟滚动下拉（ElSelectV2）：选项只能通过 props.options（对象数组）传入，
+  // 此处用 itemRender.options 声明，FormPro 归一化后自动写入 props.options；
+  // 接口字段为 name / id，通过 fieldNames 映射为 label / value。
+  {
+    prop: "cityV2",
+    label: "城市（虚拟滚动）",
+    tip: "ElSelectV2 虚拟滚动（1000 条选项不卡）；fieldNames 映射 name/id，optionsSource 同样生效",
+    itemRender: {
+      name: "ElSelectV2",
+      fieldNames: { label: "name", value: "id" },
+      props: { placeholder: "请选择城市", filterable: true, clearable: true },
+      options: virtualCityOptions,
+    },
+  },
+  // 虚拟滚动 + 多选：多选需显式 defaultValue: []（否则 autoFillDefaults 按文本控件推导为 ""）
+  {
+    prop: "cityV2Multi",
+    label: "常驻城市（多选）",
+    tip: "ElSelectV2 多选 + 虚拟滚动：defaultValue: [] 提供空数组，fieldNames 映射与单选一致",
+    defaultValue: [],
+    itemRender: {
+      name: "ElSelectV2",
+      fieldNames: { label: "name", value: "id" },
+      props: {
+        placeholder: "可多选城市",
+        multiple: true,
+        filterable: true,
+        clearable: true,
+      },
+      options: virtualCityOptions,
     },
   },
   // 插槽式控件：引用外部 #remark 具名插槽

@@ -533,6 +533,199 @@ describe("FormPro 配置式表单", () => {
     expect(options.map((o) => o.props("label"))).toEqual(["管理员", "访客"]);
   });
 
+  it("选项归一化：字符串数组 + fieldNames 自定义字段名", async () => {
+    const wrapper = mountFormPro({
+      modelValue: { province: "广东", type: "company" },
+      items: [
+        {
+          prop: "province",
+          label: "省份",
+          itemRender: { name: "ElSelect", options: ["广东", "浙江"] },
+        },
+        {
+          prop: "type",
+          label: "类型",
+          itemRender: {
+            name: "ElSelect",
+            fieldNames: { label: "text", value: "code" },
+            options: [
+              { text: "个人", code: "personal" },
+              { text: "企业", code: "company" },
+            ],
+          },
+        },
+      ],
+    });
+    await flushPromises();
+    const selects = wrapper.findAllComponents({ name: "ElSelect" });
+    const provinceOpts = selects[0].findAllComponents({ name: "ElOption" });
+    expect(provinceOpts.map((o) => o.props("value"))).toEqual(["广东", "浙江"]);
+    expect(provinceOpts.map((o) => o.props("label"))).toEqual(["广东", "浙江"]);
+    const typeOpts = selects[1].findAllComponents({ name: "ElOption" });
+    expect(typeOpts.map((o) => o.props("value"))).toEqual(["personal", "company"]);
+    expect(typeOpts.map((o) => o.props("label"))).toEqual(["个人", "企业"]);
+  });
+
+  it("ElSelectV2：itemRender.options 归一化后写入 props.options（不渲染 el-option 子节点）", async () => {
+    const wrapper = mountFormPro({
+      modelValue: { city: "city-2" },
+      items: [
+        {
+          prop: "city",
+          label: "城市",
+          itemRender: {
+            name: "ElSelectV2",
+            fieldNames: { label: "name", value: "id" },
+            props: { placeholder: "请选择城市" },
+            options: [
+              { name: "城市 1", id: "city-1" },
+              { name: "城市 2", id: "city-2" },
+            ],
+          },
+        },
+      ],
+    });
+    await flushPromises();
+    const v2 = wrapper.findComponent({ name: "ElSelectV2" });
+    expect(v2.exists()).toBe(true);
+    expect(v2.props("placeholder")).toBe("请选择城市");
+    expect(v2.props("options")).toEqual([
+      { name: "城市 1", id: "city-1", label: "城市 1", value: "city-1" },
+      { name: "城市 2", id: "city-2", label: "城市 2", value: "city-2" },
+    ]);
+    expect(wrapper.findAllComponents({ name: "ElOption" })).toHaveLength(0);
+  });
+
+  it("ElSelectV2 + optionsSource：初始兜底空数组（必填 prop），拉取后写入 props.options", async () => {
+    const wrapper = mountFormPro({
+      modelValue: { approver: "" },
+      items: [
+        {
+          prop: "approver",
+          label: "审批人",
+          itemRender: {
+            name: "ElSelectV2",
+            fieldNames: { label: "name", value: "id" },
+          },
+          optionsSource: {
+            fetch: async () => [{ name: "王主管", id: "wang" }],
+          },
+        },
+      ],
+    });
+    // 拉取完成前：options 必填 prop 缺失会中断渲染，此处应兜底为空数组
+    expect(wrapper.findComponent({ name: "ElSelectV2" }).props("options")).toEqual([]);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "ElSelectV2" }).props("options")).toEqual([
+      { name: "王主管", id: "wang", label: "王主管", value: "wang" },
+    ]);
+  });
+
+  it("ElSelectV2：fieldNames 优先于 itemRender.props.props 原生字段映射", async () => {
+    const wrapper = mountFormPro({
+      modelValue: { city: "" },
+      items: [
+        {
+          prop: "city",
+          label: "城市",
+          itemRender: {
+            name: "ElSelectV2",
+            fieldNames: { label: "name", value: "id" },
+            // 冲突配置：原生字段映射应被 fieldNames 覆盖（选项已被标准化为 label/value）
+            props: { props: { label: "text", value: "code", disabled: "off" } },
+            options: [{ name: "城市 1", id: "city-1" }],
+          },
+        },
+      ],
+    });
+    await flushPromises();
+    const v2 = wrapper.findComponent({ name: "ElSelectV2" });
+    expect(v2.props("props")).toEqual({
+      disabled: "off", // 其余原生映射保留
+      label: "label",
+      value: "value",
+    });
+    expect(v2.props("options")).toEqual([
+      { name: "城市 1", id: "city-1", label: "城市 1", value: "city-1" },
+    ]);
+  });
+
+  it("ElSelectV2：未配置 itemRender.options 时原样保留原生 props.options 与 props.props", async () => {
+    const nativeOptions = [{ text: "城市 1", code: "city-1" }];
+    const wrapper = mountFormPro({
+      modelValue: { city: "" },
+      items: [
+        {
+          prop: "city",
+          label: "城市",
+          itemRender: {
+            name: "ElSelectV2",
+            props: {
+              options: nativeOptions,
+              props: { label: "text", value: "code" },
+            },
+          },
+        },
+      ],
+    });
+    await flushPromises();
+    const v2 = wrapper.findComponent({ name: "ElSelectV2" });
+    expect(v2.props("options")).toEqual(nativeOptions);
+    expect(v2.props("props")).toEqual({ label: "text", value: "code" });
+  });
+
+  it("item.labelWidth：优先级高于 el-form 的 labelWidth", async () => {
+    const wrapper = mountFormPro({
+      modelValue: { name: "", age: 1 },
+      labelWidth: "100px",
+      items: [
+        {
+          prop: "name",
+          label: "姓名",
+          labelWidth: "160px",
+          itemRender: { name: "ElInput" },
+        },
+        { prop: "age", label: "年龄", itemRender: { name: "ElInput" } },
+      ],
+    });
+    await flushPromises();
+    const items = wrapper.findAllComponents({ name: "ElFormItem" });
+    expect(items[0].props("labelWidth")).toBe("160px");
+    // 未配置项级 labelWidth 时回退表单级
+    expect(items[1].props("labelWidth")).toBeUndefined();
+    const labels = wrapper.findAll(".el-form-item__label");
+    expect(labels[0].attributes("style")).toContain("width: 160px");
+    expect(labels[1].attributes("style")).toContain("width: 100px");
+  });
+
+  it("item.newline：本项另起一行，span 占位宽度保持不变", async () => {
+    const wrapper = mountFormPro({
+      modelValue: { a: "", b: "", c: "" },
+      items: [
+        { prop: "a", label: "A", span: 8, itemRender: { name: "ElInput" } },
+        {
+          prop: "b",
+          label: "B",
+          span: 8,
+          newline: true,
+          itemRender: { name: "ElInput" },
+        },
+        { prop: "c", label: "C", span: 8, itemRender: { name: "ElInput" } },
+      ],
+    });
+    await flushPromises();
+    // 换行占位列插在 b 之前，且为零高度整行占位
+    const cols = wrapper.findAll(".el-row > .el-col");
+    const breakIdx = cols.findIndex((c) => c.classes("form-pro__col--break"));
+    expect(breakIdx).toBe(1);
+    expect(cols[breakIdx].classes()).toContain("el-col-24");
+    // b 的 span（宽度）未被改动
+    expect(cols[breakIdx + 1].classes()).toContain("el-col-8");
+    expect(
+      wrapper.findAllComponents({ name: "ElFormItem" }).map((i) => i.props("prop")),
+    ).toEqual(["a", "b", "c"]);
+  });
+
   it("Radio / Checkbox 选项使用 value 作为选中值并保留默认回显", async () => {
     const wrapper = mountFormPro({
       modelValue: { gender: "male", hobbies: ["read"] },
@@ -584,6 +777,48 @@ describe("FormPro 配置式表单", () => {
       true,
       false,
     ]);
+  });
+
+  it("fieldNames 对 Radio / Checkbox 同样生效（含选中值回显）", async () => {
+    const wrapper = mountFormPro({
+      modelValue: { gender: "male", hobbies: ["read"] },
+      items: [
+        {
+          prop: "gender",
+          label: "性别",
+          itemRender: {
+            name: "ElRadioGroup",
+            fieldNames: { label: "text", value: "code" },
+            options: [
+              { text: "男", code: "male" },
+              { text: "女", code: "female" },
+            ],
+          },
+        },
+        {
+          prop: "hobbies",
+          label: "爱好",
+          itemRender: {
+            name: "ElCheckboxGroup",
+            fieldNames: { label: "title", value: "id" },
+            options: [
+              { title: "阅读", id: "read" },
+              { title: "运动", id: "sport" },
+            ],
+          },
+        },
+      ],
+    });
+    await flushPromises();
+    const radios = wrapper.findAllComponents({ name: "ElRadio" });
+    const checkboxes = wrapper.findAllComponents({ name: "ElCheckbox" });
+    expect(radios.map((item) => item.props("value"))).toEqual(["male", "female"]);
+    expect(radios.map((item) => item.text())).toEqual(["男", "女"]);
+    expect(checkboxes.map((item) => item.props("value"))).toEqual(["read", "sport"]);
+    expect(checkboxes.map((item) => item.text())).toEqual(["阅读", "运动"]);
+    expect(
+      wrapper.findAll('input[type="radio"]').map((item) => item.element.checked),
+    ).toEqual([true, false]);
   });
 
   it("暴露 el-form 实例方法：validate / resetFields / clearValidate", async () => {

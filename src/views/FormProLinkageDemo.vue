@@ -33,6 +33,19 @@ const fetchServices = async (kw) => {
   );
 };
 
+// 关键词 → 大量候选服务（500 条，用于演示 ElSelectV2 虚拟滚动 + optionsSource）
+// 接口字段为 name / id，需经 itemRender.fieldNames 映射为 label / value
+const SERVICE_POOL_V2 = Array.from({ length: 500 }, (_, i) => ({
+  name: `服务 ${i + 1}（service-${i + 1}）`,
+  id: `svc-${i + 1}`,
+}));
+const fetchServicesV2 = async (kw) => {
+  await randomDelay(200, 600);
+  const key = String(kw ?? "").toLowerCase();
+  if (!key) return SERVICE_POOL_V2;
+  return SERVICE_POOL_V2.filter((s) => s.name.toLowerCase().includes(key));
+};
+
 // 资源组 → 资源实例（耗时不确定：快速连续切换可观察防竞态）
 const fetchResources = async (group) => {
   await randomDelay(300, 1500);
@@ -42,13 +55,13 @@ const fetchResources = async (group) => {
   }));
 };
 
-// 是否审批 → 审批人列表
+// 是否审批 → 审批人列表（接口字段为 name / id，需要 fieldNames 映射为 label / value）
 const fetchApprovers = async () => {
   await randomDelay(300, 800);
   return [
-    { label: "王主管", value: "wang" },
-    { label: "李经理", value: "li" },
-    { label: "张总监", value: "zhang" },
+    { name: "王主管", id: "wang" },
+    { name: "李经理", id: "li" },
+    { name: "张总监", id: "zhang" },
   ];
 };
 
@@ -101,7 +114,9 @@ const items = ref([
   {
     prop: "needApproval",
     label: "需要审批",
-    tip: "切换即调用接口拉取「审批人」选项；关闭时审批人禁用且无选项",
+    // 另起一行：本项从新的一可视行开始，span（占位宽度）保持不变
+    newline: true,
+    tip: "切换即调用接口拉取「审批人」选项；关闭时审批人禁用且无选项（newline：本项另起一行）",
     itemRender: { name: "ElSwitch" },
   },
 
@@ -126,6 +141,24 @@ const items = ref([
       fetch: (ctx) => fetchServices(ctx.deps[0]),
     },
   },
+  // 虚拟滚动下拉 + 远程选项：ElSelectV2 的选项由 FormPro 写入 props.options，
+  // optionsSource 拉取的 500 条 { name, id } 经 fieldNames 映射后直接可用
+  {
+    prop: "serviceV2",
+    label: "候选服务V2",
+    tip: "ElSelectV2 + optionsSource：远程 500 条 { name, id } 经 fieldNames 映射，仅渲染可视区",
+    itemRender: {
+      name: "ElSelectV2",
+      fieldNames: { label: "name", value: "id" },
+      props: { placeholder: "随关键词自动加载", filterable: true, clearable: true },
+    },
+    optionsSource: {
+      // 与上方下拉共用关键词依赖（400ms 防抖合并输入）
+      deps: ["keyword"],
+      debounce: 400,
+      fetch: (ctx) => fetchServicesV2(ctx.deps[0]),
+    },
+  },
   {
     prop: "resource",
     label: "资源实例",
@@ -144,15 +177,20 @@ const items = ref([
   {
     prop: "approver",
     label: "审批人",
-    tip: "optionsSource: deps=[needApproval] + when（关闭审批不请求）；disabledWhen 关闭时禁用",
+    tip: "optionsSource 拉取的数据字段为 name/id，经 fieldNames 映射为 label/value；关闭审批时禁用",
     disabledWhen: (ctx) => !ctx.data.needApproval,
     itemRender: {
       name: "ElSelect",
+      // 远程选项字段名映射：接口返回 { name, id }，映射后直接渲染为选项
+      fieldNames: { label: "name", value: "id" },
       props: { placeholder: "开启「需要审批」后加载", clearable: true },
     },
     optionsSource: {
+      // 依赖「需要审批」开关：切换时自动重新拉取，并清空已选审批人
       deps: ["needApproval"],
+      // 守卫：未开启审批时不发请求，仅清空选项（配合 disabledWhen 禁用本项）
       when: (data) => data.needApproval === true,
+      // 拉取接口（返回 { name, id }，由 itemRender.fieldNames 映射为 label / value）
       fetch: () => fetchApprovers(),
     },
   },

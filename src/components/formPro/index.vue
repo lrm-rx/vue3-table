@@ -989,6 +989,11 @@ defineExpose(ownExposed);
     box-sizing: border-box;
   }
 
+  // 换行占位列（item.newline）：零高度、仅用于换行，不参与网格绘制
+  :deep(.form-pro__col--break.el-col) {
+    border: 0;
+  }
+
   // 消除 el-form-item 默认底边距，使内容填满单元格高度
   :deep(.el-form-item) {
     margin-bottom: 0;

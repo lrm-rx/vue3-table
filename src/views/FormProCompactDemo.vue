@@ -106,6 +106,8 @@ const items = ref([
   {
     prop: "city",
     label: "城市",
+    // compact + newline：本项另起一行，行内无 tip → 该行间隔按紧凑模式收紧 6px
+    newline: true,
     itemRender: {
       name: "ElSelect",
       props: { placeholder: "请选择城市" },

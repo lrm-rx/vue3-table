@@ -46,6 +46,12 @@ const cityMap = {
   ],
 };
 
+// 虚拟滚动下拉（ElSelectV2）示例数据：200 条，字段为 name / id（配合 fieldNames 映射）
+const virtualCityOptions = Array.from({ length: 200 }, (_, i) => ({
+  name: `城市 ${i + 1}`,
+  id: `city-${i + 1}`,
+}));
+
 const items = ref([
   // 分组 1：基本信息（边框模式下作为分段标题行渲染）
   { group: true, title: "基本信息" },
@@ -89,6 +95,9 @@ const items = ref([
   {
     prop: "enabled",
     label: "是否启用",
+    // 边框表格模式下的换行：本项另起一行，span 不变，且占位列不绘制网格线
+    newline: true,
+    tip: "newline: true —— 另起一行且保持原有 span（本页 2 列 → 1/2 宽）；边框模式下换行占位不产生多余网格线",
     itemRender: { name: "ElSwitch" },
   },
 
@@ -133,6 +142,18 @@ const items = ref([
       name: "ElSelect",
       props: { placeholder: "请选择城市" },
       options: (ctx) => cityMap[ctx.data.province] || [],
+    },
+  },
+  // 边框表格 + 虚拟滚动下拉：选项走 props.options，由 FormPro 归一化写入
+  {
+    prop: "cityV2",
+    label: "城市（虚拟滚动）",
+    tip: "ElSelectV2 + fieldNames：200 条 { name, id } 映射后写入 props.options，仅渲染可视区",
+    itemRender: {
+      name: "ElSelectV2",
+      fieldNames: { label: "name", value: "id" },
+      props: { placeholder: "请选择城市", filterable: true, clearable: true },
+      options: virtualCityOptions,
     },
   },
   {
