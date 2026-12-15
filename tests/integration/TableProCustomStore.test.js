@@ -511,6 +511,161 @@ describe("TablePro 列配置接口模式（customStoreMode=api）", () => {
   });
 });
 
+describe("TablePro 列配置落库失败兜底（custom-store-error）", () => {
+  it("保存方法 reject：抛事件并携带 error / params，不产生未处理拒绝", async () => {
+    const error = new Error("save failed");
+    const save = vi.fn(() => Promise.reject(error));
+    const { wrapper } = mountTable({ customSaveMethod: save, customSaveDebounce: 0 });
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({
+      id: "prefetchTable",
+      type: "body",
+      storeData: STORE_DATA,
+    });
+    await flushPromises();
+
+    const events = wrapper.emitted("custom-store-error");
+    expect(events).toHaveLength(1);
+    expect(events[0][0].error).toBe(error);
+    expect(events[0][0].params).toMatchObject({ id: "prefetchTable", type: "body" });
+  });
+
+  it("保存方法同步抛错：同样抛事件", () => {
+    const error = new Error("sync boom");
+    const save = vi.fn(() => {
+      throw error;
+    });
+    const { wrapper } = mountTable({ customSaveMethod: save, customSaveDebounce: 0 });
+
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: STORE_DATA });
+
+    const events = wrapper.emitted("custom-store-error");
+    expect(events).toHaveLength(1);
+    expect(events[0][0].error).toBe(error);
+  });
+
+  it("接口模式内置提交失败：抛事件", async () => {
+    const request = {
+      get: vi.fn(async () => ({ storeData: null })),
+      post: vi.fn(async () => {
+        throw new Error("500");
+      }),
+      put: vi.fn(),
+    };
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: { loadUrl: "/cfg", saveUrl: "/cfg", request },
+      customSaveDebounce: 0,
+    });
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: STORE_DATA });
+    await flushPromises();
+
+    expect(wrapper.emitted("custom-store-error")).toHaveLength(1);
+  });
+
+  it("防抖 flush 阶段保存失败：同样抛事件（延迟路径）", async () => {
+    const save = vi.fn(() => Promise.reject(new Error("flush failed")));
+    const { wrapper } = mountTable({ customSaveMethod: save, customSaveDebounce: 20 });
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: STORE_DATA });
+    // 防抖未到期：尚未调用保存
+    expect(save).not.toHaveBeenCalled();
+
+    await wait(40);
+    await flushPromises();
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted("custom-store-error")).toHaveLength(1);
+  });
+
+  it("接口模式支持直接传 axios 实例（GET 带 params、响应自动解包）", async () => {
+    const axiosInstance = {
+      defaults: {},
+      interceptors: {},
+      get: vi.fn(async () => ({ data: { code: 200, data: { storeData: STORE_DATA } } })),
+      post: vi.fn(),
+      put: vi.fn(),
+    };
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: { loadUrl: "/cfg", request: axiosInstance },
+    });
+    await flushPromises();
+
+    expect(axiosInstance.get).toHaveBeenCalledWith("/cfg", { params: { id: "prefetchTable" } });
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(STORE_DATA);
+  });
+
+  it("防抖窗口内多次变更：只保存一次、只抛一次错误事件", async () => {
+    const save = vi.fn(() => Promise.reject(new Error("boom")));
+    const { wrapper } = mountTable({ customSaveMethod: save, customSaveDebounce: 20 });
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: { a: 1 } });
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: STORE_DATA });
+    await wait(40);
+    await flushPromises();
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith({ id: "prefetchTable", storeData: STORE_DATA });
+    expect(wrapper.emitted("custom-store-error")).toHaveLength(1);
+  });
+
+  it("保存成功（Promise resolve）不抛错误事件", async () => {
+    const save = vi.fn(() => Promise.resolve());
+    const { wrapper } = mountTable({ customSaveMethod: save, customSaveDebounce: 0 });
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: STORE_DATA });
+    await flushPromises();
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted("custom-store-error")).toBeUndefined();
+  });
+
+  it("卸载时 flush 保存失败：不向外抛异常（不产生未处理拒绝）", async () => {
+    const save = vi.fn(() => Promise.reject(new Error("unmount flush failed")));
+    const { wrapper } = mountTable({ customSaveMethod: save, customSaveDebounce: 100 });
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: STORE_DATA });
+    // 卸载触发 flush，reject 已被组件内部捕获；若未捕获，vitest 会报未处理拒绝
+    expect(() => wrapper.unmount()).not.toThrow();
+    await wait(20);
+    await flushPromises();
+
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("axios 实例 + loadMethod=post + normalize 覆盖", async () => {
+    const axiosInstance = {
+      defaults: {},
+      interceptors: {},
+      get: vi.fn(),
+      post: vi.fn(async () => ({ data: { payload: { cols: STORE_DATA } } })),
+      put: vi.fn(),
+    };
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: {
+        loadUrl: "/cfg",
+        loadMethod: "post",
+        normalize: (res) => res.data.payload.cols,
+        request: axiosInstance,
+      },
+    });
+    await flushPromises();
+
+    expect(axiosInstance.get).not.toHaveBeenCalled();
+    expect(axiosInstance.post).toHaveBeenCalledWith("/cfg", { id: "prefetchTable" }, undefined);
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(STORE_DATA);
+  });
+});
+
 describe("TablePro 骨架屏：行数按容器高度自适应", () => {
   class MockResizeObserver {
     static instances = [];

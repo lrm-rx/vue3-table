@@ -78,4 +78,6 @@ export const TABLE_PRO_EVENTS = [
   "cell-edit-change",
   // TextareaPopoverEdit 三按钮事件（携带 { row, column, field, value }）
   "textarea-clear", "textarea-cancel", "textarea-confirm",
+  // 列配置落库失败（内置接口 / 父级保存方法 reject），携带 { error, params }
+  "custom-store-error",
 ];

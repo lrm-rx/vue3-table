@@ -536,7 +536,7 @@ tableProRef.value.selectedId;         // 选中 id
 | `customIndexedDbConfig` | `{}` | 内置 IndexedDB 模式的库配置 `{ dbName, storeName, keyPath, version }`，默认 `table-pro` / `column-config` / `id` / `1` |
 | `customApiConfig` | `{}` | 内置接口模式配置 `{ loadUrl, saveUrl, loadMethod, saveMethod, params, requestOptions, normalize, serialize, request }` |
 
-事件：`@refresh`、`@export`、`@search`、`@density-change`、`@toolbar-button-click`。
+事件：`@refresh`、`@export`、`@search`、`@density-change`、`@toolbar-button-click`、`@custom-store-error`（列配置落库失败，携带 `{ error, params }`）。
 
 ### 列设置落库（防抖保存）
 
@@ -644,9 +644,13 @@ const restoreColumnConfig = async () => {
 | `requestOptions` | - | 透传请求器 options（headers 等） |
 | `normalize` | 内置 | `(res, { id }) => storeData \| null`，默认兼容 `{ storeData }` / `{ data: { storeData } }` / 直接返回快照 |
 | `serialize` | 内置 | `({ id, type, storeData }) => body`，默认请求体为 `{ id, type, storeData }` |
-| `request` | `@/utils/request` | 自定义请求器 `{ get, post, put }`（接入其他 axios 实例时使用） |
+| `request` | `@/utils/request` | 自定义请求器：可直接传 axios 实例（自动识别，GET 以 `{ params }` 传参）或 `{ get, post, put }` 适配器 |
 
-返回 `null` / 空响应 / 请求失败 / 超时，一律按默认列渲染，不会卡住表格；落库仍走 `customSaveDebounce` 防抖。
+返回 `null` / 空响应 / 请求失败 / 超时，一律按默认列渲染，不会卡住表格；落库仍走 `customSaveDebounce` 防抖。保存失败（接口 reject 或方法抛错）不会产生未处理拒绝，统一抛 `@custom-store-error` 事件：
+
+```vue
+<TablePro @custom-store-error="({ error, params }) => ElMessage.error('列配置保存失败')" />
+```
 
 #### 自定义实现（`customLoadMethod` / `customSaveMethod`）
 
@@ -746,7 +750,7 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 - 多表格页面建议在页面层并行发起配置请求（或批量拉取一次），避免串行叠加等待。
 - 分组列（含 `children`）必须设置唯一 `field`，与 `customStorage` 的要求一致（vxe 以 `field` 作为列状态键）。
 - `customStoreMode="indexedDB"` 模式下无需 `customStorage`，写回只走 IndexedDB（vxe 不会写入 localStorage）；同时传入 `customLoadMethod` 时按 `custom` 处理。
-- `customStoreMode="api"` 模式下请求默认走 `@/utils/request`（带 baseURL / token / 错误提示）；接入其他 axios 实例或封装时传 `customApiConfig.request`，或只覆盖 `normalize` / `serialize` 适配字段差异。
+- `customStoreMode="api"` 模式下请求默认走 `@/utils/request`（带 baseURL / token / 错误提示），也可直接传 axios 实例（自动识别 GET 参数与响应解包）；只需覆盖 `normalize` / `serialize` 适配字段差异。
 - 完整示例见 [src/views/TableCustomPersistDemo.vue](src/views/TableCustomPersistDemo.vue)（接口模式 + 内置 IndexedDB 模式；接口 mock 见 [src/mock/modules/tableConfig.js](src/mock/modules/tableConfig.js)）。
 
 ---

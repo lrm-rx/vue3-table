@@ -189,8 +189,10 @@ const props = defineProps({
   //   requestOptions,                      // 透传请求器 options（headers 等）
   //   normalize: (res, { id }) => storeData | null,   // 自定义响应归一化
   //   serialize: ({ id, type, storeData }) => body,   // 自定义保存请求体
-  //   request,                             // 自定义请求器 { get, post, put }，默认 @/utils/request
+  //   request,                             // 自定义请求器：axios 实例 / { get, post, put }，默认 @/utils/request
   // }
+  // 落库失败（接口 reject 或保存方法抛错）不会中断页面，统一抛 custom-store-error 事件：
+  //   @custom-store-error="{ error, params }"
   customApiConfig: { type: Object, default: () => ({}) },
   // 是否需要分页组件（默认 true ）
   pagination: { type: Boolean, default: true },
@@ -2012,6 +2014,23 @@ const customSaveHandler = computed(() => {
 let customSaveTimer = null;
 let pendingCustomSaveParams = null;
 
+// 落库失败兜底：内置接口 / 父级保存方法可能 reject，统一捕获后抛 custom-store-error，
+// 避免 unhandled rejection（IndexedDB 适配层自身不 reject，写失败返回 false）
+const reportCustomSaveError = (error, params) => {
+  emit("custom-store-error", { error, params });
+};
+
+const runCustomSave = (handler, params) => {
+  try {
+    const result = handler(params);
+    if (result && typeof result.then === "function") {
+      result.catch((error) => reportCustomSaveError(error, params));
+    }
+  } catch (error) {
+    reportCustomSaveError(error, params);
+  }
+};
+
 // 立即执行防抖窗口内尚未提交的保存（面板关闭 / 组件卸载时调用，避免最后一次变更丢失）
 const flushCustomSave = () => {
   if (customSaveTimer) {
@@ -2021,7 +2040,8 @@ const flushCustomSave = () => {
   if (!pendingCustomSaveParams) return;
   const params = pendingCustomSaveParams;
   pendingCustomSaveParams = null;
-  customSaveHandler.value?.(params);
+  const handler = customSaveHandler.value;
+  if (handler) runCustomSave(handler, params);
 };
 
 const handleCustomSave = (params) => {
@@ -2029,7 +2049,7 @@ const handleCustomSave = (params) => {
   if (!handler) return;
   const delay = Number(props.customSaveDebounce) || 0;
   if (delay <= 0) {
-    handler(params);
+    runCustomSave(handler, params);
     return;
   }
   // 只保留最后一次变更（storeData 为全量快照，无需逐次累积）

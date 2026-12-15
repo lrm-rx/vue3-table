@@ -21,6 +21,14 @@ describe("列配置接口适配层", () => {
       expect(pickStoreData(STORE_DATA)).toEqual(STORE_DATA);
     });
 
+    it("兼容 axios 原始响应（多层 data 解包）", () => {
+      // axios 实例返回 { data: 响应体 }，业务包络再套一层 data
+      expect(pickStoreData({ data: { code: 200, data: { storeData: STORE_DATA } } })).toEqual(
+        STORE_DATA,
+      );
+      expect(pickStoreData({ data: { code: 0, data: STORE_DATA } })).toEqual(STORE_DATA);
+    });
+
     it("无已存配置 / 空响应返回 null", () => {
       expect(pickStoreData(null)).toBeNull();
       expect(pickStoreData(undefined)).toBeNull();
@@ -113,6 +121,37 @@ describe("列配置接口适配层", () => {
     it("未配置地址时读写能力均为 null", () => {
       expect(createApiStoreHandlers()).toEqual({ load: null, save: null });
       expect(createApiStoreHandlers({})).toEqual({ load: null, save: null });
+    });
+
+    it("直接传 axios 实例：GET 以 { params } 传参，响应自动解包", async () => {
+      // axios 实例特征：带 defaults / interceptors
+      const axiosInstance = {
+        defaults: {},
+        interceptors: {},
+        get: vi.fn(async () => ({ data: { code: 200, data: { storeData: STORE_DATA } } })),
+        post: vi.fn(async () => ({ data: { code: 200 } })),
+        put: vi.fn(async () => ({ data: { code: 200 } })),
+      };
+      const { load, save } = createApiStoreHandlers({
+        loadUrl: "/cfg",
+        saveUrl: "/cfg",
+        params: { scope: "demo" },
+        requestOptions: { headers: { "X-Token": "t" } },
+        request: axiosInstance,
+      });
+
+      expect(await load({ id: "t1" })).toEqual(STORE_DATA);
+      expect(axiosInstance.get).toHaveBeenCalledWith("/cfg", {
+        params: { id: "t1", scope: "demo" },
+        headers: { "X-Token": "t" },
+      });
+
+      await save({ id: "t1", type: "body", storeData: STORE_DATA });
+      expect(axiosInstance.post).toHaveBeenCalledWith(
+        "/cfg",
+        { id: "t1", type: "body", storeData: STORE_DATA },
+        { headers: { "X-Token": "t" } },
+      );
     });
   });
 });
