@@ -16,6 +16,104 @@ $table-toolbar-gap: 12px;
     min-height: 0;
     overflow: hidden;
 
+    // ========== 列配置预取骨架屏 ==========
+    // 预取配置（IndexedDB / 接口）期间表格尚未挂载，用「表头 + 数据行」的骨架承接等待，
+    // 配置就绪后一次性渲染表格，避免「默认列 → 已存配置」的闪动。
+    .table-pro__custom-loading {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      padding: 0 0 14px;
+      box-sizing: border-box;
+      height: 100%;
+      overflow: hidden;
+
+      // 整块骨架统一扫光：位移只走 transform + translate3d，交由合成层处理，
+      // 速度恒定、不触发重排；行程控制在 -75% → 75%，光带首尾衔接无停顿，连续流动
+      &::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 100%;
+        background: linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0) 30%,
+          rgba(255, 255, 255, 0.45) 50%,
+          rgba(255, 255, 255, 0) 70%
+        );
+        transform: translate3d(-75%, 0, 0);
+        animation: table-pro-skeleton-sweep 1.8s linear infinite;
+        pointer-events: none;
+        will-change: transform;
+        backface-visibility: hidden;
+      }
+    }
+
+    // 表头：通栏浅底 + 发丝下边线，贴近真实表格表头
+    .table-pro__custom-loading-header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex: 0 0 44px;
+      padding: 0 18px;
+      background: var(--el-fill-color-light, #f5f7fa);
+      border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
+    }
+
+    // 数据行：通栏排布 + 发丝分隔线，比行卡片更接近表格本体
+    .table-pro__custom-loading-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex: 1 1 0;
+      min-height: 38px;
+      padding: 0 18px;
+      border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
+
+      &:last-child {
+        border-bottom: none;
+      }
+    }
+
+    .table-pro__custom-loading-cell {
+      flex: 1 1 0;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--el-fill-color-dark, #ebedf0);
+
+      // 列宽错落：首列更窄（对应序号/勾选列），其余按真实列宽比例
+      &:nth-child(1) {
+        flex: 0 0 28px;
+      }
+
+      &:nth-child(2) {
+        flex-grow: 3;
+      }
+
+      &:nth-child(3) {
+        flex-grow: 2.4;
+      }
+
+      &:nth-child(4) {
+        flex-grow: 1.8;
+      }
+    }
+
+    // 表头条更短更细、颜色更深，与数据行区分层级；列宽沿用同一套比例，保证表头与数据列对齐
+    .table-pro__custom-loading-header .table-pro__custom-loading-cell {
+      height: 8px;
+      border-radius: 4px;
+      background: var(--el-fill-color-darker, #e6e8eb);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .table-pro__custom-loading::after {
+        animation: none;
+      }
+    }
+
     :deep(.vxe-grid) {
       width: 100%;
       height: 100%;
@@ -275,5 +373,16 @@ $table-toolbar-gap: 12px;
         }
       }
     }
+  }
+}
+
+// 列配置预取骨架屏的整体扫光动画（transform 合成层，线性匀速、首尾无缝衔接）
+@keyframes table-pro-skeleton-sweep {
+  0% {
+    transform: translate3d(-75%, 0, 0);
+  }
+
+  100% {
+    transform: translate3d(75%, 0, 0);
   }
 }

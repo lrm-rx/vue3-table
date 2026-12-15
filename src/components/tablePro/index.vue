@@ -152,6 +152,15 @@ const props = defineProps({
   customSaveMethod: { type: Function, default: null },
   // 列设置保存防抖毫秒（默认 500；0 表示不防抖，每次变更立即调用）
   customSaveDebounce: { type: Number, default: 500 },
+  // ========== 列个性化配置预取（IndexedDB / 接口）==========
+  // 表格首次渲染前先加载列配置快照（IndexedDB 或接口均可），加载完成后再挂载表格，
+  // 并在浏览器首次绘制前套用，因此不会出现「默认列 → 已存配置」的闪动：
+  //   async ({ id }) => storeData | null
+  // 返回 null / 超时 / 抛错 → 按默认列渲染。支持后期改为接口取数据，组件侧无需改动。
+  // 与 customStorage 的关系：配置本方法后 localStorage 不再作为配置来源（挂载前清掉本表缓存桶）。
+  customLoadMethod: { type: Function, default: null },
+  // 预取超时毫秒（默认 1000；超时按默认列渲染，迟到的结果不再套用）
+  customLoadTimeout: { type: Number, default: 1000 },
   // 是否需要分页组件（默认 true ）
   pagination: { type: Boolean, default: true },
   pagerConfig: {
@@ -1971,17 +1980,126 @@ const handleCustomSave = (params) => {
 
 onBeforeUnmount(flushCustomSave);
 
+// ========== 列配置预取（自定义存储：IndexedDB / 接口）==========
+// vxe 内置 storage 只能同步读 localStorage，异步来源无法在首帧前恢复，会先渲染默认列再跳变。
+// 这里改为「配置就绪后才挂载表格 + 通过 vxe 的 restoreStore 钩子在列初始化阶段套用」：
+// 列初始化时直接拿到已取到的快照，首帧即为已存配置，不存在列闪动。
+const customStoreReady = ref(!props.customLoadMethod);
+const CUSTOM_STORE_TIMEOUT = Symbol("custom-store-timeout");
+let customStoreData = null;
+let customStoreSeq = 0;
+let tableProDisposed = false;
+
+// vxe 在列初始化阶段调用（早于首次绘制）：返回预取到的快照即可完成恢复，无可见跳变
+const restoreCustomStore = () => customStoreData || undefined;
+
+// 预取列配置：与父级列表请求并行发起；超时 / 异常回退默认列
+const loadCustomStore = async () => {
+  const loader = props.customLoadMethod;
+  if (!loader || tableProDisposed) return;
+  const seq = ++customStoreSeq;
+  const timeoutMs = Number(props.customLoadTimeout) || 0;
+  let timer = null;
+  const tasks = [Promise.resolve().then(() => loader({ id: props.tableId }))];
+  if (timeoutMs > 0) {
+    tasks.push(
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(CUSTOM_STORE_TIMEOUT), timeoutMs);
+      }),
+    );
+  }
+  let data = null;
+  try {
+    const result = await Promise.race(tasks);
+    data = result === CUSTOM_STORE_TIMEOUT ? null : result;
+  } catch {
+    data = null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  // 已卸载或已被更晚的一次预取覆盖：丢弃本次结果
+  if (seq !== customStoreSeq || tableProDisposed) return false;
+  customStoreData = data;
+  customStoreReady.value = true;
+  return true;
+};
+
+// 重新加载列配置（切换用户 / 恢复默认后调用）：表格已初始化，直接套用最新快照
+const reloadCustomStore = async () => {
+  if (!props.customLoadMethod) return;
+  const done = await loadCustomStore();
+  if (!done || !customStoreData) return;
+  await nextTick();
+  gridRef.value?.setCustomStoreData?.(customStoreData);
+};
+
+if (props.customLoadMethod) loadCustomStore();
+
+onBeforeUnmount(() => {
+  tableProDisposed = true;
+});
+
+// ========== 骨架屏行数：按容器高度动态计算 ==========
+// 行高按 44px + 1px 分隔线估算，容器变高时补行、变矮时减行，
+// 避免固定条数在高度较大的表格里被拉伸得过胖。
+const CUSTOM_LOADING_ROW_STEP = 45;
+const CUSTOM_LOADING_HEADER = 44;
+const CUSTOM_LOADING_PADDING = 14;
+const CUSTOM_LOADING_MIN_ROWS = 3;
+const CUSTOM_LOADING_MAX_ROWS = 20;
+const customLoadingRef = ref(null);
+const customLoadingRowCount = ref(8);
+let customLoadingObserver = null;
+
+const measureCustomLoadingRows = () => {
+  const height = customLoadingRef.value?.clientHeight || 0;
+  if (!height) return;
+  const count = Math.floor(
+    (height - CUSTOM_LOADING_PADDING - CUSTOM_LOADING_HEADER) / CUSTOM_LOADING_ROW_STEP,
+  );
+  customLoadingRowCount.value = Math.min(
+    CUSTOM_LOADING_MAX_ROWS,
+    Math.max(CUSTOM_LOADING_MIN_ROWS, count),
+  );
+};
+
+onMounted(() => {
+  const el = customLoadingRef.value;
+  if (!el) return;
+  measureCustomLoadingRows();
+  if (typeof ResizeObserver === "undefined") return;
+  customLoadingObserver = new ResizeObserver(measureCustomLoadingRows);
+  customLoadingObserver.observe(el);
+});
+
+onBeforeUnmount(() => {
+  customLoadingObserver?.disconnect();
+  customLoadingObserver = null;
+});
+
+// 骨架消失（表格已挂载）后骨架 DOM 不会复用，及时断开观察器，避免长期持有已移除节点
+watch(customStoreReady, (ready) => {
+  if (!ready) return;
+  customLoadingObserver?.disconnect();
+  customLoadingObserver = null;
+});
+
 const customConfig = computed(() => {
   const { updateStore: userUpdateStore, ...userConfig } = props.customConfig || {};
   const saveHandler = props.customSaveMethod || userUpdateStore;
+  // 预取模式：vxe 的 restoreStore 只在 storage 为真时才会被调用，
+  // 因此这里强制开启 storage，用 restoreStore 把异步预取的快照交给 vxe 在列初始化阶段套用
+  const prefetch = !!props.customLoadMethod;
   return {
     mode: "popover", // 'modal' | 'drawer' | 'popover'
     allowVisible: true,
     immediate: true,
     allowSort: true,
     showSortDragButton: true,
-    storage: props.customStorage, // 记忆到 localStorage
+    storage: prefetch ? true : props.customStorage, // 记忆到 localStorage
     ...userConfig,
+    // 预取模式下由外部存储作为配置来源（storage 读到的 localStorage 数据不参与恢复）
+    ...(prefetch ? { restoreStore: restoreCustomStore } : {}),
     // vxe 仅在 storage 为真时才回调 updateStore；有保存方法时强制开启（updateStore 优先，不会写 localStorage）
     ...(saveHandler ? { storage: true, updateStore: handleCustomSave } : {}),
   };
@@ -2505,6 +2623,10 @@ const replaceCellValues = (rows, fields, value = null) => {
 // ========== 暴露常用方法 ==========
 defineExpose({
   gridRef,
+  // 重新加载列配置（配合 customLoadMethod：切换用户 / 恢复默认后可主动刷新）
+  reloadCustomStore,
+  // 列配置是否已就绪（预取模式下为 false 时表格尚未挂载）
+  customStoreReady: readonly(customStoreReady),
   // 变更状态只读暴露：父组件可直接 tableProRef.cellChanged 读取（等价于
   // v-model:cellChanged 的值），无需在父组件声明本地变量
   cellChanged: readonly(cellChangedModel),
@@ -2607,7 +2729,35 @@ defineExpose({
     :style="attrs.style"
   >
     <div class="table-pro__body">
+      <!-- 列配置预取中：用骨架屏承接等待，配置就绪后再挂载表格，避免列配置闪动 -->
+      <div
+        v-if="!customStoreReady"
+        ref="customLoadingRef"
+        class="table-pro__custom-loading"
+      >
+        <slot name="customLoading">
+          <div class="table-pro__custom-loading-header">
+            <span
+              v-for="c in 4"
+              :key="c"
+              class="table-pro__custom-loading-cell"
+            />
+          </div>
+          <div
+            v-for="i in customLoadingRowCount"
+            :key="i"
+            class="table-pro__custom-loading-row"
+          >
+            <span
+              v-for="c in 4"
+              :key="c"
+              class="table-pro__custom-loading-cell"
+            />
+          </div>
+        </slot>
+      </div>
       <vxe-grid
+        v-else
         ref="gridRef"
         v-bind="gridProps"
       >

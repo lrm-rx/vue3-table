@@ -20,6 +20,7 @@ export const createVxeGridStub = () => {
       insert: [],
       remove: [],
       loadData: [],
+      setCustomStoreData: [],
     },
   };
 
@@ -84,6 +85,12 @@ export const createVxeGridStub = () => {
           mock.fullData = data;
           return Promise.resolve();
         },
+        // 列配置恢复（customLoadMethod 预取完成后套用）
+        setCustomStoreData: (storeData) => {
+          mock.calls.setCustomStoreData.push(storeData);
+          return Promise.resolve();
+        },
+        resetCustom: () => Promise.resolve(),
       });
 
       return () => h("div", { class: "vxe-grid-stub" }, slots.default ? slots.default() : null);
