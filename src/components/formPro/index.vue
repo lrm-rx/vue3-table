@@ -795,14 +795,14 @@ const ownExposed = {
   // —— 运行时动态增删改 items（配置项联动：禁用/显隐/异步 options 等）——
   // 原地修改父级传入的 items 数组（保持引用，父级 ref 自动响应式更新）。
   // position：'end' | 'start' | number | { before: prop } | { after: prop }
-  addItems(entries, position) {
+  addItems: (entries, position) => {
     addItemsConfig(props.items, entries, position);
     // 立即为新增字段补全 formData 默认值，无需等待 items watcher 的下一个 tick
     fillMissingDefaults();
     return props.items;
   },
   // target：prop | prop[] | (item)=>boolean；返回被删除的项
-  removeItems(target) {
+  removeItems: (target) => {
     const removed = removeItemsConfig(props.items, target);
     // 同步清理被删字段的值，避免提交数据残留「孤儿值」（删除响应式键自动回抛父级）
     for (const item of removed) {
@@ -812,9 +812,7 @@ const ownExposed = {
   },
   // patch：顶层键整体赋值，或点路径深设（如 'itemRender.props.disabled' / 'itemRender.options'）；
   // 也支持 (item)=>patch。返回命中并更新的项
-  updateItems(target, patch) {
-    return updateItemsConfig(props.items, target, patch);
-  },
+  updateItems: (target, patch) => updateItemsConfig(props.items, target, patch),
   // 分组动态折叠：按标题操作单个 / 多个 / 全部分组
   setGroupCollapsed,
   toggleGroup: toggleGroupByTitle,
@@ -831,12 +829,12 @@ const ownExposed = {
   // 包装 el-form 的 resetFields / clearValidate：这两个方法清除校验状态时「不触发」validate 事件，
   // 需同步清除内部 fieldErrors，否则 item.tip 填写提示会因残留错误状态而无法恢复显示。
   // 同步收敛紧凑模式的错误 tooltip（含未触发的自动隐藏定时器）。
-  resetFields() {
+  resetFields: () => {
     for (const k of Object.keys(fieldErrors)) delete fieldErrors[k];
     hideAllErrorTips();
     return formRef.value?.resetFields?.();
   },
-  clearValidate(props) {
+  clearValidate: (props) => {
     if (props == null) {
       for (const k of Object.keys(fieldErrors)) delete fieldErrors[k];
       hideAllErrorTips();
