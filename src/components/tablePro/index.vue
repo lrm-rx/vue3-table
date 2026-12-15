@@ -38,6 +38,10 @@ import {
 } from "./utils/localFilterSort.js";
 // 远程过滤选项分页结果归一化（数组 / {list|rows|records,total} 等）
 import { normalizeRemoteFilterResult } from "./utils/remoteFilterOptions.js";
+// 内置 IndexedDB 列配置读写（customStoreMode="indexedDB" 时使用，不支持的环境静默降级）
+import { idbGetConfig, idbSetConfig } from "./utils/indexedDb.js";
+// 接口列配置读写（customStoreMode="api" 时使用：声明式地址 + 响应归一化）
+import { createApiStoreHandlers } from "./utils/remoteConfig.js";
 // 列配置构建（mergedColumns 纯逻辑：render/headerRender/editRender/filterType 简写注入等）
 import {
   buildColumns,
@@ -144,7 +148,8 @@ const props = defineProps({
   customConfig: { type: Object, default: () => ({}) },
   // 额外传入的 columnDragConfig（与内部默认合并；默认 isPeerDrag 支持面板内同级拖拽排序，含分组子列）
   columnDragConfig: { type: Object, default: () => ({}) },
-  // ========== 列个性化配置落库（防抖）==========
+  // ========== 列个性化配置落库（防抖，自定义兜底）==========
+  // 常规场景直接用内置模式（见 customStoreMode / customApiConfig），无需本方法。
   // 列设置变更（拖拽排序 / 显隐 / 固定 / 列宽等）的保存方法，参数与 vxe customConfig.updateStore 一致：
   //   { $table, id, type, storeData }
   // 传入后组件内部合并连续变更（见 customSaveDebounce），并在面板关闭、组件卸载时立即 flush。
@@ -152,7 +157,8 @@ const props = defineProps({
   customSaveMethod: { type: Function, default: null },
   // 列设置保存防抖毫秒（默认 500；0 表示不防抖，每次变更立即调用）
   customSaveDebounce: { type: Number, default: 500 },
-  // ========== 列个性化配置预取（IndexedDB / 接口）==========
+  // ========== 列个性化配置预取（自定义兜底）==========
+  // 常规场景直接用下方内置模式（customStoreMode / customApiConfig），此处仅在需要完全自定义时使用。
   // 表格首次渲染前先加载列配置快照（IndexedDB 或接口均可），加载完成后再挂载表格，
   // 并在浏览器首次绘制前套用，因此不会出现「默认列 → 已存配置」的闪动：
   //   async ({ id }) => storeData | null
@@ -161,6 +167,31 @@ const props = defineProps({
   customLoadMethod: { type: Function, default: null },
   // 预取超时毫秒（默认 1000；超时按默认列渲染，迟到的结果不再套用）
   customLoadTimeout: { type: Number, default: 1000 },
+  // ========== 列配置存储来源开关 ==========
+  // localStorage（默认）：沿用 vxe 内置 localStorage 记忆，行为与旧版一致；
+  // indexedDB：组件内置 IndexedDB 读写 + 渲染前预取，无需再传 customLoadMethod / customSaveMethod；
+  // api：按 customApiConfig 声明式访问接口（读地址 / 写地址 / 字段映射），组件内置预取与落库；
+  // custom：由父级 customLoadMethod / customSaveMethod 提供存储（接口或其他实现）。
+  // 优先级：customLoadMethod > 显式 customStoreMode > customApiConfig.loadUrl 自动识别。
+  customStoreMode: {
+    type: String,
+    default: "localStorage",
+    validator: (v) => ["localStorage", "indexedDB", "api", "custom"].includes(v),
+  },
+  // 内置 IndexedDB 模式下的库配置（均可省略，默认库 table-pro / 仓库 column-config / 主键 id）
+  // 形如：{ dbName: "my-app", storeName: "column-config", keyPath: "id", version: 1 }
+  customIndexedDbConfig: { type: Object, default: () => ({}) },
+  // 内置接口模式配置（声明式，省去外部 load / save 包装方法）：
+  // {
+  //   loadUrl, saveUrl,                    // 读 / 写地址（缺省则不预取 / 不落库）
+  //   loadMethod: "get", saveMethod: "post",
+  //   params,                              // 读取附加参数（与 id 合并）
+  //   requestOptions,                      // 透传请求器 options（headers 等）
+  //   normalize: (res, { id }) => storeData | null,   // 自定义响应归一化
+  //   serialize: ({ id, type, storeData }) => body,   // 自定义保存请求体
+  //   request,                             // 自定义请求器 { get, post, put }，默认 @/utils/request
+  // }
+  customApiConfig: { type: Object, default: () => ({}) },
   // 是否需要分页组件（默认 true ）
   pagination: { type: Boolean, default: true },
   pagerConfig: {
@@ -1943,11 +1974,40 @@ const toolbarConfig = computed(() => {
 // immediate: 拖拽排序实时生效（免点「确定」）；
 // 配合 gridProps 的 columnDragConfig.isPeerDrag，分组列（level>=2）子列也能在面板内同级拖拽排序
 //
+// 存储来源四档（customStoreMode）：localStorage / indexedDB / api / custom，
+// 显式传入 customLoadMethod 时按 custom 处理（兼容旧用法，老页面行为不变）。
+const effectiveStoreMode = computed(() => {
+  if (props.customLoadMethod) return "custom";
+  const mode = props.customStoreMode;
+  if (mode === "indexedDB" || mode === "api" || mode === "custom") return mode;
+  // 未显式指定模式时，传了接口地址就自动按接口模式处理，省掉一个开关
+  return props.customApiConfig?.loadUrl ? "api" : "localStorage";
+});
+
+// 内置 IndexedDB 读写：直接复用适配层，库名 / 仓库名可由 customIndexedDbConfig 覆盖
+const idbLoadHandler = ({ id }) => idbGetConfig(id, props.customIndexedDbConfig);
+const idbSaveHandler = ({ id, type, storeData }) =>
+  idbSetConfig({ id, type, storeData }, props.customIndexedDbConfig);
+
+// 内置接口读写：由 customApiConfig 声明式生成，缺 loadUrl / saveUrl 时对应能力为 null
+const apiStoreHandlers = computed(() => createApiStoreHandlers(props.customApiConfig));
+
+// 读取来源：indexedDB / api 走内置适配层，custom 走父级方法，localStorage 不预取
+const customLoadHandler = computed(() => {
+  if (effectiveStoreMode.value === "indexedDB") return idbLoadHandler;
+  if (effectiveStoreMode.value === "api") return apiStoreHandlers.value.load;
+  return effectiveStoreMode.value === "custom" ? props.customLoadMethod : null;
+});
+
 // 落库：vxe 在列配置变更后会回调 customConfig.updateStore（仅 storage 为真时触发），
 // 这里把回调统一接管为防抖调用，避免连续拖拽 / 勾选产生多次接口请求。
-const customSaveHandler = computed(
-  () => props.customSaveMethod || props.customConfig?.updateStore || null,
-);
+// 优先级：customSaveMethod > customConfig.updateStore > 内置接口 > 内置 IndexedDB。
+const customSaveHandler = computed(() => {
+  const external = props.customSaveMethod || props.customConfig?.updateStore;
+  if (external) return external;
+  if (effectiveStoreMode.value === "api") return apiStoreHandlers.value.save;
+  return effectiveStoreMode.value === "indexedDB" ? idbSaveHandler : null;
+});
 
 let customSaveTimer = null;
 let pendingCustomSaveParams = null;
@@ -1980,11 +2040,11 @@ const handleCustomSave = (params) => {
 
 onBeforeUnmount(flushCustomSave);
 
-// ========== 列配置预取（自定义存储：IndexedDB / 接口）==========
+// ========== 列配置预取（内置 IndexedDB / 父级接口）==========
 // vxe 内置 storage 只能同步读 localStorage，异步来源无法在首帧前恢复，会先渲染默认列再跳变。
 // 这里改为「配置就绪后才挂载表格 + 通过 vxe 的 restoreStore 钩子在列初始化阶段套用」：
 // 列初始化时直接拿到已取到的快照，首帧即为已存配置，不存在列闪动。
-const customStoreReady = ref(!props.customLoadMethod);
+const customStoreReady = ref(!customLoadHandler.value);
 const CUSTOM_STORE_TIMEOUT = Symbol("custom-store-timeout");
 let customStoreData = null;
 let customStoreSeq = 0;
@@ -1995,7 +2055,7 @@ const restoreCustomStore = () => customStoreData || undefined;
 
 // 预取列配置：与父级列表请求并行发起；超时 / 异常回退默认列
 const loadCustomStore = async () => {
-  const loader = props.customLoadMethod;
+  const loader = customLoadHandler.value;
   if (!loader || tableProDisposed) return;
   const seq = ++customStoreSeq;
   const timeoutMs = Number(props.customLoadTimeout) || 0;
@@ -2026,14 +2086,14 @@ const loadCustomStore = async () => {
 
 // 重新加载列配置（切换用户 / 恢复默认后调用）：表格已初始化，直接套用最新快照
 const reloadCustomStore = async () => {
-  if (!props.customLoadMethod) return;
+  if (!customLoadHandler.value) return;
   const done = await loadCustomStore();
   if (!done || !customStoreData) return;
   await nextTick();
   gridRef.value?.setCustomStoreData?.(customStoreData);
 };
 
-if (props.customLoadMethod) loadCustomStore();
+if (customLoadHandler.value) loadCustomStore();
 
 onBeforeUnmount(() => {
   tableProDisposed = true;
@@ -2085,11 +2145,12 @@ watch(customStoreReady, (ready) => {
 });
 
 const customConfig = computed(() => {
-  const { updateStore: userUpdateStore, ...userConfig } = props.customConfig || {};
-  const saveHandler = props.customSaveMethod || userUpdateStore;
+  const { updateStore: _updateStore, ...userConfig } = props.customConfig || {};
   // 预取模式：vxe 的 restoreStore 只在 storage 为真时才会被调用，
   // 因此这里强制开启 storage，用 restoreStore 把异步预取的快照交给 vxe 在列初始化阶段套用
-  const prefetch = !!props.customLoadMethod;
+  const prefetch = !!customLoadHandler.value;
+  // 落库优先父级方法（customSaveMethod / customConfig.updateStore），否则用内置接口 / IndexedDB 写回
+  const saveHandler = customSaveHandler.value;
   return {
     mode: "popover", // 'modal' | 'drawer' | 'popover'
     allowVisible: true,
@@ -2623,7 +2684,7 @@ const replaceCellValues = (rows, fields, value = null) => {
 // ========== 暴露常用方法 ==========
 defineExpose({
   gridRef,
-  // 重新加载列配置（配合 customLoadMethod：切换用户 / 恢复默认后可主动刷新）
+  // 重新加载列配置（配合 customLoadMethod / customStoreMode：切换用户 / 恢复默认后可主动刷新）
   reloadCustomStore,
   // 列配置是否已就绪（预取模式下为 false 时表格尚未挂载）
   customStoreReady: readonly(customStoreReady),

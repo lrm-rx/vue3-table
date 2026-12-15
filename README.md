@@ -532,12 +532,17 @@ tableProRef.value.selectedId;         // 选中 id
 | `customSaveDebounce` | `500` | 保存防抖毫秒；`0` 表示每次变更立即保存 |
 | `customLoadMethod` | `null` | 列配置预取方法 `async ({ id }) => storeData \| null`（IndexedDB / 接口），配置就绪后才挂载表格，避免列闪动 |
 | `customLoadTimeout` | `1000` | 预取超时毫秒；超时按默认列渲染，迟到结果不再套用 |
+| `customStoreMode` | `'localStorage'` | 列配置存储来源：`localStorage`（vxe 内置记忆）/ `indexedDB`（组件内置读写 + 预取）/ `api`（按 `customApiConfig` 请求接口）/ `custom`（父级 load/save 方法） |
+| `customIndexedDbConfig` | `{}` | 内置 IndexedDB 模式的库配置 `{ dbName, storeName, keyPath, version }`，默认 `table-pro` / `column-config` / `id` / `1` |
+| `customApiConfig` | `{}` | 内置接口模式配置 `{ loadUrl, saveUrl, loadMethod, saveMethod, params, requestOptions, normalize, serialize, request }` |
 
 事件：`@refresh`、`@export`、`@search`、`@density-change`、`@toolbar-button-click`。
 
 ### 列设置落库（防抖保存）
 
-列设置面板默认 `immediate: true`，拖拽排序 / 显隐 / 固定等改动会实时预览。若需要把列配置保存到数据库，通过 `customSaveMethod` 传入保存方法，组件内部会自动合并连续变更（默认 500ms），避免每次拖拽都发一次请求：
+列设置面板默认 `immediate: true`，拖拽排序 / 显隐 / 固定等改动会实时预览。若需要把列配置保存到数据库，通过 `customSaveMethod` 传入保存方法，组件内部会自动合并连续变更（默认 500ms），避免每次拖拽都发一次请求。
+
+> 存储后端是 IndexedDB 或常规 REST 接口时，优先用内置模式（`customStoreMode="indexedDB"` / `custom-store-mode="api"` + `customApiConfig`），无需手写下面的保存方法，详见「列配置预取」一节。
 
 ```vue
 <TablePro
@@ -582,13 +587,70 @@ const restoreColumnConfig = async () => {
 
 ### 列配置预取（IndexedDB / 接口，避免列闪动）
 
-`customStorage` 走 vxe 内置的 localStorage，同步读取所以不会闪；但配置量大或需要换成 IndexedDB / 后端接口时，异步加载会出现「先渲染默认列 → 再跳成已存配置」。`customLoadMethod` 把这层时序收进组件内部：
+`customStorage` 走 vxe 内置的 localStorage，同步读取所以不会闪；但配置量大或需要换成 IndexedDB / 后端接口时，异步加载会出现「先渲染默认列 → 再跳成已存配置」。组件内置模式把这层时序收进内部（`customLoadMethod` 是自定义兜底，时序完全一致）：
 
 1. 表格首次渲染前就发起配置加载（父级的列表请求可与之并行）；
 2. 加载完成前不挂载表格，用骨架屏承接等待（可通过 `#customLoading` 插槽自定义）；
 3. 加载完成后挂载表格，通过 vxe 的 `restoreStore` 钩子在**列初始化阶段**套用快照——首帧即为已存配置，不存在「默认列 → 已存配置」的跳变；
 4. 超时（`customLoadTimeout`，默认 1000ms）或抛错时按默认列渲染，不会卡住表格；
 5. 需要重新拉取时调用 `reloadCustomStore()`，此时表格已初始化，改用 `setCustomStoreData` 直接套用。
+
+内置模式只需一个属性即可完成（见下方「内置存储模式」「接口模式」）；需要完全自定义时再手写方法（见「自定义实现」）。
+
+#### 内置存储模式（`customStoreMode`）
+
+`customStoreMode` 决定读取来源与写入目标，默认 `localStorage`，行为与旧版一致：
+
+```vue
+<!-- IndexedDB：读写与预取时序都在组件内部 -->
+<TablePro table-id="userTable" custom-store-mode="indexedDB" :columns="columns" :data="tableData" />
+```
+
+| 取值 | 读取来源 | 写入目标 |
+| --- | --- | --- |
+| `localStorage`（默认） | vxe 内置 localStorage（`customStorage` 开启时） | vxe 内置 localStorage |
+| `indexedDB` | 组件内置 IndexedDB（渲染前预取，`restoreStore` 套用） | 组件内置 IndexedDB（防抖写回） |
+| `api` | 组件按 `customApiConfig` 请求接口（渲染前预取） | 组件按 `customApiConfig` 提交接口（防抖） |
+| `custom` | 父级 `customLoadMethod` | 父级 `customSaveMethod` / `customConfig.updateStore` |
+
+- 优先级：显式 `customLoadMethod` > 显式 `customStoreMode` > `customApiConfig.loadUrl` 自动识别为 `api`；`customSaveMethod` 始终优先于内置读写。
+- IndexedDB 默认库 `table-pro` / 仓库 `column-config`（主键 `id`），首次使用自动建库；接入已有库时传 `:custom-indexed-db-config="{ dbName: 'my-app', storeName: 'column-config' }"`。
+- 记录结构为 `{ id: tableId, type, storeData, savedAt }`，与 `reloadCustomStore()` 兼容；环境不支持 `indexedDB`（SSR / 隐私模式）时静默降级为默认列，不会阻塞或报错。
+
+#### 接口模式（声明式 `customApiConfig`）
+
+只描述地址与字段映射，请求发送、响应归一化、防抖落库、关闭 / 卸载 flush 全部由组件完成：
+
+```vue
+<TablePro
+  table-id="userTable"
+  custom-store-mode="api"
+  :custom-api-config="{
+    loadUrl: '/table/column-config',
+    saveUrl: '/table/column-config',
+    params: { scope: 'user-table' },
+  }"
+  :columns="columns"
+  :data="tableData"
+/>
+```
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `loadUrl` | - | 读取地址；缺省则不预取 |
+| `saveUrl` | - | 保存地址；缺省则不落库 |
+| `loadMethod` / `saveMethod` | `get` / `post` | 请求方法（读取支持 `get` / `post`，保存支持 `post` / `put`） |
+| `params` | `{}` | 读取附加参数，与 `{ id: tableId }` 合并 |
+| `requestOptions` | - | 透传请求器 options（headers 等） |
+| `normalize` | 内置 | `(res, { id }) => storeData \| null`，默认兼容 `{ storeData }` / `{ data: { storeData } }` / 直接返回快照 |
+| `serialize` | 内置 | `({ id, type, storeData }) => body`，默认请求体为 `{ id, type, storeData }` |
+| `request` | `@/utils/request` | 自定义请求器 `{ get, post, put }`（接入其他 axios 实例时使用） |
+
+返回 `null` / 空响应 / 请求失败 / 超时，一律按默认列渲染，不会卡住表格；落库仍走 `customSaveDebounce` 防抖。
+
+#### 自定义实现（`customLoadMethod` / `customSaveMethod`）
+
+内置模式覆盖不了时（配置需加密、走 GraphQL、多种存储组合等）再回退到手写方法：
 
 ```vue
 <TablePro
@@ -617,7 +679,7 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 await tableProRef.value?.reloadCustomStore();
 ```
 
-#### 完整 IndexedDB 示例
+#### 自定义存储示例：原生 IndexedDB
 
 不依赖额外库，用原生 `indexedDB` 即可（真实项目可换成封装库，或用 axios 请求后端）：
 
@@ -663,13 +725,13 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 };
 ```
 
-后期改成接口时，只需替换这两个函数的实现（返回值仍为 `storeData`），组件与页面其余代码无需改动。
+后期换存储后端时，优先改用内置模式（`customStoreMode="indexedDB"` / `customStoreMode="api"`），这类手写适配层可以整段删除；只有内置模式覆盖不了时才保留自定义写法。
 
 #### 与「ready 后手动恢复」写法的区别
 
 | 写法 | 时机 | 是否闪动 |
 | --- | --- | --- |
-| `customLoadMethod`（推荐） | 配置就绪后才挂载表格，`restoreStore` 在列初始化阶段套用 | 无（首帧即已存配置） |
+| 内置模式 / `customLoadMethod`（推荐） | 配置就绪后才挂载表格，`restoreStore` 在列初始化阶段套用 | 无（首帧即已存配置） |
 | `@ready="restore"` + `gridRef.setCustomStoreData()` | 表格先渲染默认列，ready 后再套用 | 有，能明显看到列跳变 |
 
 注意不要在 `@ready` 或 `onMounted` 里提前调用 `setCustomStoreData()`：vxe 的列初始化尚未完成时调用会把列状态清空，随后被初始化覆盖，表现为「配置没生效」。
@@ -683,7 +745,9 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 - 超时 / 抛错一律回退默认列，不会出现「表格不渲染」；如需更长的接口等待时间，调大 `customLoadTimeout`。
 - 多表格页面建议在页面层并行发起配置请求（或批量拉取一次），避免串行叠加等待。
 - 分组列（含 `children`）必须设置唯一 `field`，与 `customStorage` 的要求一致（vxe 以 `field` 作为列状态键）。
-- 完整示例（IndexedDB 存储 + 模拟接口延迟观察骨架屏）见 [src/views/TableCustomPersistDemo.vue](src/views/TableCustomPersistDemo.vue)。
+- `customStoreMode="indexedDB"` 模式下无需 `customStorage`，写回只走 IndexedDB（vxe 不会写入 localStorage）；同时传入 `customLoadMethod` 时按 `custom` 处理。
+- `customStoreMode="api"` 模式下请求默认走 `@/utils/request`（带 baseURL / token / 错误提示）；接入其他 axios 实例或封装时传 `customApiConfig.request`，或只覆盖 `normalize` / `serialize` 适配字段差异。
+- 完整示例见 [src/views/TableCustomPersistDemo.vue](src/views/TableCustomPersistDemo.vue)（接口模式 + 内置 IndexedDB 模式；接口 mock 见 [src/mock/modules/tableConfig.js](src/mock/modules/tableConfig.js)）。
 
 ---
 
@@ -759,7 +823,7 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 | `revertChanges()` | 取消变更：还原最近一次干净基线并丢弃临时新增行 |
 | `flushAlwaysEdit()` | 强制写回常驻编辑器尚未落盘的输入 |
 | `cellChanged` | 只读变更状态，等价于 `v-model:cellChanged` |
-| `reloadCustomStore()` | 配合 `customLoadMethod`：重新预取列配置并套用（切换用户 / 恢复默认后调用） |
+| `reloadCustomStore()` | 配合 `customLoadMethod` / `customStoreMode`：重新预取列配置并套用（切换用户 / 恢复默认后调用） |
 | `customStoreReady` | 只读状态：列配置是否已就绪（`false` 时表格尚未挂载、显示骨架屏） |
 | `getCheckboxRecords()` | 多选选中行 |
 | `getRadioRecord()` | 单选选中行 |
@@ -862,6 +926,9 @@ const onSave = async () => {
 | `customSaveDebounce` | Number | `500` | 列设置保存防抖毫秒，`0` 表示不防抖 |
 | `customLoadMethod` | Function | `null` | 列配置预取 `async ({ id }) => storeData \| null`；就绪后才挂载表格，首帧即已存配置（无列闪动） |
 | `customLoadTimeout` | Number | `1000` | 预取超时毫秒，超时 / 异常回退默认列 |
+| `customStoreMode` | String | `'localStorage'` | 存储来源：`localStorage` / `indexedDB`（组件内置读写 + 预取）/ `api`（内置接口读写）/ `custom`（父级 load/save 方法） |
+| `customIndexedDbConfig` | Object | `{}` | 内置 IndexedDB 库配置 `{ dbName, storeName, keyPath, version }` |
+| `customApiConfig` | Object | `{}` | 内置接口模式配置 `{ loadUrl, saveUrl, loadMethod, saveMethod, params, requestOptions, normalize, serialize, request }` |
 | `toolbarConfig` / `customConfig` | Object | `{}` | 额外 vxe 配置 |
 | `virtualXConfig` / `virtualYConfig` | Object | `null` | 横向 / 纵向虚拟滚动配置。未传时按阈值自动启用：数据列 > 26 启用横向、行数 > 200 启用纵向（数据列不计复选/单选/序号/展开/操作列）；传入则覆盖默认，如 `{ enabled: false }` 强制关闭 |
 

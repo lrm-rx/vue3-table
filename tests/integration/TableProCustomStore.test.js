@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import TablePro from "../../src/components/tablePro/index.vue";
 import { createVxeGridStub, ElPaginationStub } from "../helpers/stubs.js";
+import { createFakeIndexedDB } from "../helpers/fakeIndexedDb.js";
+import { idbGetConfig, idbSetConfig } from "../../src/components/tablePro/utils/indexedDb.js";
 
 const COLUMNS = [
   { field: "name", title: "姓名" },
@@ -156,6 +158,356 @@ describe("TablePro 列配置预取（customLoadMethod）", () => {
     wrapper.unmount();
     await wait(50);
     expect(grid.mock.calls.setCustomStoreData).toHaveLength(0);
+  });
+});
+
+describe("TablePro 列配置存储来源（customStoreMode）", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    globalThis.indexedDB = createFakeIndexedDB();
+  });
+
+  afterEach(() => {
+    delete globalThis.indexedDB;
+  });
+
+  it("默认 localStorage 模式：不预取、无骨架，行为与旧版一致", () => {
+    const { wrapper } = mountTable();
+
+    expect(wrapper.find(".table-pro__custom-loading").exists()).toBe(false);
+    const attrs = gridAttrs(wrapper).customConfig;
+    expect(attrs.storage).toBe(false);
+    expect(attrs.restoreStore).toBeUndefined();
+    expect(attrs.updateStore).toBeUndefined();
+  });
+
+  it("customStorage 开启时仍走 vxe 内置 localStorage（无预取）", () => {
+    const { wrapper } = mountTable({ customStorage: true });
+
+    expect(wrapper.find(".table-pro__custom-loading").exists()).toBe(false);
+    expect(gridAttrs(wrapper).customConfig.storage).toBe(true);
+    expect(gridAttrs(wrapper).customConfig.restoreStore).toBeUndefined();
+  });
+
+  it("indexedDB 模式：无需传 load/save，渲染前预取并由 restoreStore 套用", async () => {
+    await idbSetConfig({ id: "prefetchTable", type: "body", storeData: STORE_DATA });
+
+    const { wrapper } = mountTable({ customStoreMode: "indexedDB" });
+
+    // 预取期间不挂载表格
+    expect(wrapper.find(".table-pro__custom-loading").exists()).toBe(true);
+    expect(wrapper.find(".vxe-grid-stub").exists()).toBe(false);
+
+    await wait(40);
+    await flushPromises();
+
+    expect(wrapper.find(".vxe-grid-stub").exists()).toBe(true);
+    const attrs = gridAttrs(wrapper).customConfig;
+    expect(attrs.storage).toBe(true);
+    expect(attrs.restoreStore({ id: "prefetchTable" })).toEqual(STORE_DATA);
+  });
+
+  it("indexedDB 模式无已存记录：按默认列渲染", async () => {
+    const { wrapper } = mountTable({ customStoreMode: "indexedDB" });
+    await wait(40);
+    await flushPromises();
+
+    expect(wrapper.find(".vxe-grid-stub").exists()).toBe(true);
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toBeUndefined();
+  });
+
+  it("indexedDB 模式：列配置变更经防抖写回 IndexedDB", async () => {
+    const { wrapper } = mountTable({ customStoreMode: "indexedDB", customSaveDebounce: 0 });
+    await wait(40);
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({
+      $table: null,
+      id: "prefetchTable",
+      type: "body",
+      storeData: STORE_DATA,
+    });
+    await wait(40);
+
+    expect(await idbGetConfig("prefetchTable")).toEqual(STORE_DATA);
+  });
+
+  it("customIndexedDbConfig 可覆盖库名与仓库名", async () => {
+    const config = { dbName: "custom-db", storeName: "custom-store" };
+    const { wrapper } = mountTable({
+      customStoreMode: "indexedDB",
+      customIndexedDbConfig: config,
+      customSaveDebounce: 0,
+    });
+    await wait(40);
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: STORE_DATA });
+    await wait(40);
+
+    expect(await idbGetConfig("prefetchTable", config)).toEqual(STORE_DATA);
+    expect(globalThis.indexedDB.databases.has("custom-db")).toBe(true);
+    expect(await idbGetConfig("prefetchTable")).toBeNull();
+  });
+
+  it("显式 customLoadMethod 优先于 customStoreMode", async () => {
+    const load = vi.fn(() => Promise.resolve(STORE_DATA));
+    const { wrapper } = mountTable({ customStoreMode: "indexedDB", customLoadMethod: load });
+    await flushPromises();
+
+    expect(load).toHaveBeenCalledWith({ id: "prefetchTable" });
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(STORE_DATA);
+  });
+
+  it("环境不支持 indexedDB 时降级为默认列，不阻塞表格", async () => {
+    delete globalThis.indexedDB;
+    const { wrapper } = mountTable({ customStoreMode: "indexedDB" });
+    await wait(20);
+    await flushPromises();
+
+    expect(wrapper.find(".vxe-grid-stub").exists()).toBe(true);
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toBeUndefined();
+  });
+
+  it("显式 indexedDB 模式优先于 customApiConfig 自动识别", async () => {
+    await idbSetConfig({ id: "prefetchTable", type: "body", storeData: STORE_DATA });
+    const request = {
+      get: vi.fn(async () => ({ storeData: { visibleData: { name: false } } })),
+      post: vi.fn(async () => ({})),
+      put: vi.fn(async () => ({})),
+    };
+    const { wrapper } = mountTable({
+      customStoreMode: "indexedDB",
+      customApiConfig: { loadUrl: "/cfg", request },
+    });
+    await wait(40);
+    await flushPromises();
+
+    expect(request.get).not.toHaveBeenCalled();
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(STORE_DATA);
+  });
+
+  it("indexedDB 模式 reloadCustomStore 重新读取并套用最新配置", async () => {
+    await idbSetConfig({ id: "prefetchTable", type: "body", storeData: STORE_DATA });
+    const { wrapper, grid } = mountTable({ customStoreMode: "indexedDB" });
+    await wait(40);
+    await flushPromises();
+
+    const next = { visibleData: { name: false } };
+    await idbSetConfig({ id: "prefetchTable", type: "body", storeData: next });
+    await wrapper.vm.reloadCustomStore();
+    await flushPromises();
+
+    expect(grid.mock.calls.setCustomStoreData).toEqual([next]);
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(next);
+  });
+
+  it("indexedDB 模式：卸载时 flush 防抖窗口内未提交的变更", async () => {
+    const { wrapper } = mountTable({ customStoreMode: "indexedDB", customSaveDebounce: 100 });
+    await wait(40);
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({
+      id: "prefetchTable",
+      type: "body",
+      storeData: STORE_DATA,
+    });
+    // 防抖未到期即卸载，应由 onBeforeUnmount 的 flush 写入
+    wrapper.unmount();
+    await wait(60);
+
+    expect(await idbGetConfig("prefetchTable")).toEqual(STORE_DATA);
+  });
+
+  it("回归：仅传 customSaveMethod 时仍为 localStorage 模式（不预取）", () => {
+    const save = vi.fn();
+    const { wrapper } = mountTable({ customSaveMethod: save });
+
+    expect(wrapper.find(".table-pro__custom-loading").exists()).toBe(false);
+    const attrs = gridAttrs(wrapper).customConfig;
+    expect(attrs.storage).toBe(true);
+    expect(typeof attrs.updateStore).toBe("function");
+    expect(attrs.restoreStore).toBeUndefined();
+  });
+
+  it("回归：customStorage + customSaveMethod 组合行为不变", () => {
+    const { wrapper } = mountTable({ customStorage: true, customSaveMethod: vi.fn() });
+    const attrs = gridAttrs(wrapper).customConfig;
+
+    expect(attrs.storage).toBe(true);
+    expect(typeof attrs.updateStore).toBe("function");
+    expect(attrs.restoreStore).toBeUndefined();
+  });
+});
+
+describe("TablePro 列配置接口模式（customStoreMode=api）", () => {
+  const createTransport = (loadRes = { storeData: STORE_DATA }) => ({
+    get: vi.fn(async () => loadRes),
+    post: vi.fn(async () => ({})),
+    put: vi.fn(async () => ({})),
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("声明式配置：预取期间骨架屏，restoreStore 返回归一化后的快照", async () => {
+    const request = createTransport({ data: { storeData: STORE_DATA } });
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: { loadUrl: "/cfg", saveUrl: "/cfg", params: { scope: "demo" }, request },
+    });
+
+    expect(wrapper.find(".table-pro__custom-loading").exists()).toBe(true);
+    await flushPromises();
+
+    expect(request.get).toHaveBeenCalledWith(
+      "/cfg",
+      { id: "prefetchTable", scope: "demo" },
+      undefined,
+    );
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(STORE_DATA);
+  });
+
+  it("未显式指定模式时，传 loadUrl 自动按接口模式预取", async () => {
+    const request = createTransport();
+    const { wrapper } = mountTable({ customApiConfig: { loadUrl: "/cfg", request } });
+    await flushPromises();
+
+    expect(request.get).toHaveBeenCalled();
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(STORE_DATA);
+  });
+
+  it("列配置变更经防抖写回接口（默认 POST { id, type, storeData }）", async () => {
+    const request = createTransport(null);
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: { loadUrl: "/cfg", saveUrl: "/cfg", request },
+      customSaveDebounce: 0,
+    });
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({
+      id: "prefetchTable",
+      type: "body",
+      storeData: STORE_DATA,
+    });
+    await flushPromises();
+
+    expect(request.post).toHaveBeenCalledWith(
+      "/cfg",
+      { id: "prefetchTable", type: "body", storeData: STORE_DATA },
+      undefined,
+    );
+  });
+
+  it("接口抛错时回退默认列，不阻塞表格渲染", async () => {
+    const request = {
+      get: vi.fn(async () => {
+        throw new Error("500");
+      }),
+      post: vi.fn(async () => ({})),
+      put: vi.fn(async () => ({})),
+    };
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: { loadUrl: "/cfg", request },
+    });
+    await flushPromises();
+
+    expect(wrapper.find(".vxe-grid-stub").exists()).toBe(true);
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toBeUndefined();
+  });
+
+  it("只配 loadUrl（未配 saveUrl）时不接管落库", async () => {
+    const request = createTransport(null);
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: { loadUrl: "/cfg", request },
+    });
+    await flushPromises();
+
+    expect(gridAttrs(wrapper).customConfig.updateStore).toBeUndefined();
+  });
+
+  it("显式 customLoadMethod 仍优先于接口模式配置", async () => {
+    const load = vi.fn(() => Promise.resolve(STORE_DATA));
+    const request = createTransport();
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customLoadMethod: load,
+      customApiConfig: { loadUrl: "/cfg", request },
+    });
+    await flushPromises();
+
+    expect(load).toHaveBeenCalled();
+    expect(request.get).not.toHaveBeenCalled();
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(STORE_DATA);
+  });
+
+  it("接口模式 reloadCustomStore 重新请求并套用最新配置", async () => {
+    const next = { visibleData: { name: false } };
+    const request = {
+      get: vi
+        .fn()
+        .mockResolvedValueOnce({ storeData: STORE_DATA })
+        .mockResolvedValueOnce({ storeData: next }),
+      post: vi.fn(async () => ({})),
+      put: vi.fn(async () => ({})),
+    };
+    const { wrapper, grid } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: { loadUrl: "/cfg", request },
+    });
+    await flushPromises();
+    expect(grid.mock.calls.setCustomStoreData).toHaveLength(0);
+
+    await wrapper.vm.reloadCustomStore();
+    await flushPromises();
+
+    expect(request.get).toHaveBeenCalledTimes(2);
+    expect(grid.mock.calls.setCustomStoreData).toEqual([next]);
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(next);
+  });
+
+  it("接口模式透传 loadMethod / normalize 配置", async () => {
+    const request = {
+      get: vi.fn(),
+      post: vi.fn(async () => ({ payload: { cols: STORE_DATA } })),
+      put: vi.fn(),
+    };
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: {
+        loadUrl: "/cfg",
+        loadMethod: "post",
+        normalize: (res) => res.payload.cols,
+        request,
+      },
+    });
+    await flushPromises();
+
+    expect(request.get).not.toHaveBeenCalled();
+    expect(request.post).toHaveBeenCalledWith("/cfg", { id: "prefetchTable" }, undefined);
+    expect(gridAttrs(wrapper).customConfig.restoreStore({})).toEqual(STORE_DATA);
+  });
+
+  it("接口模式下 customSaveMethod 优先于内置提交", async () => {
+    const save = vi.fn();
+    const request = createTransport(null);
+    const { wrapper } = mountTable({
+      customStoreMode: "api",
+      customApiConfig: { loadUrl: "/cfg", saveUrl: "/cfg", request },
+      customSaveMethod: save,
+      customSaveDebounce: 0,
+    });
+    await flushPromises();
+
+    gridAttrs(wrapper).customConfig.updateStore({ id: "prefetchTable", storeData: STORE_DATA });
+    await flushPromises();
+
+    expect(save).toHaveBeenCalledWith({ id: "prefetchTable", storeData: STORE_DATA });
+    expect(request.post).not.toHaveBeenCalled();
   });
 });
 
