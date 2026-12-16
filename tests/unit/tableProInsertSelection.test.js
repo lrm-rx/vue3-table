@@ -12,16 +12,8 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 // vxe-table / vxe-pc-ui 按需注册（与 src/plugins/vxe-ui.js 保持一致）
-import { VxeTable, VxeColumn, VxeColgroup, VxeGrid, VxeToolbar } from "vxe-table";
-import {
-  VxeButton,
-  VxeButtonGroup,
-  VxeTooltip,
-  VxeModal,
-  VxeInput,
-  VxeCheckbox,
-  VxeIcon,
-} from "vxe-pc-ui";
+import { VxeGrid } from "vxe-table";
+import { VxeButton, VxeTooltip } from "vxe-pc-ui";
 import TablePro from "@/components/tablePro/index.vue";
 
 // ========== jsdom 环境补桩（vxe-table 布局相关 API）==========
@@ -73,21 +65,7 @@ const mountTablePro = (extraProps = {}) =>
       ...extraProps,
     },
     global: {
-      plugins: [
-        ElementPlus,
-        VxeTable,
-        VxeColumn,
-        VxeColgroup,
-        VxeGrid,
-        VxeToolbar,
-        VxeButton,
-        VxeButtonGroup,
-        VxeTooltip,
-        VxeModal,
-        VxeInput,
-        VxeCheckbox,
-        VxeIcon,
-      ],
+      plugins: [ElementPlus, VxeGrid, VxeButton, VxeTooltip],
     },
   });
 
