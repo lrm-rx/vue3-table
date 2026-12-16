@@ -553,11 +553,14 @@ defineExpose({
               <Plus />
             </ElIcon>
             <!-- 可编辑 input 才能使用浏览器右键“粘贴”；beforeinput 阻止文字写入，
-                 文件仍由 paste 事件接收入队。click.stop 避免冒泡触发系统选文件窗 -->
+                 文件仍由 paste 事件接收入队。click.stop 避免冒泡触发系统选文件窗。
+                 :disabled 必须显式绑定：ElInput 在 el-form 内会自动继承表单级 disabled，
+                 不传会覆盖 item 显式 disabled=false（入口渲染出来却无法聚焦粘贴） -->
             <ElInput
               v-if="pasteable && !mergedDisabled"
               class="upload-pro__card-paste"
               size="small"
+              :disabled="mergedDisabled"
               model-value=""
               :placeholder="pasteLabel"
               :aria-label="pasteLabel"
@@ -576,11 +579,14 @@ defineExpose({
               {{ buttonText }}
             </ElButton>
             <!-- 与上传按钮同尺寸；不使用 readonly，以保留右键“粘贴”菜单。
-                 beforeinput 只阻止文字写入，不影响 paste 事件接收文件 -->
+                 beforeinput 只阻止文字写入，不影响 paste 事件接收文件。
+                 :disabled 必须显式绑定（原因同照片墙入口）：否则 el-form 的 disabled
+                 会经 ElInput 内部继承生效，压过 item 的 disabled=false 配置 -->
             <ElInput
               v-if="pasteable && !mergedDisabled"
               class="upload-pro__btn-paste"
               :size="buttonSize"
+              :disabled="mergedDisabled"
               model-value=""
               :placeholder="pasteLabel"
               :aria-label="pasteLabel"

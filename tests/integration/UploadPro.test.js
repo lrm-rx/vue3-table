@@ -811,6 +811,11 @@ describe("UploadPro 禁用态：item disabled 优先于 el-form disabled", () =>
     expect(up.find(".upload-pro__btn-paste").exists()).toBe(true);
     expect(up.find(".el-icon--close").exists()).toBe(true);
     expect(up.findComponent({ name: "ElUpload" }).props("disabled")).toBe(false);
+    // 粘贴入口自身的 input 必须显式放开 disabled：ElInput 在 el-form 内会自动继承
+    // 表单级 disabled，不显式传 false 会出现「入口可见但无法聚焦粘贴」的问题
+    expect(
+      up.find(".upload-pro__btn-paste input").attributes("disabled"),
+    ).toBeUndefined();
     // 粘贴正常入队
     const file = new File(["x"], "pasted.pdf", { type: "application/pdf" });
     const ev = dispatchImagePaste(up.find(".upload-pro__btn-paste input").element, [
@@ -828,6 +833,24 @@ describe("UploadPro 禁用态：item disabled 优先于 el-form disabled", () =>
     expect(up.find(".upload-pro__btn-paste").exists()).toBe(false);
     expect(up.find(".el-icon--close").exists()).toBe(false);
     expect(up.findComponent({ name: "ElUpload" }).props("disabled")).toBe(true);
+  });
+
+  it("照片墙：item disabled=false 覆盖表单禁用，卡片粘贴入口可交互", async () => {
+    const cardProps = { listType: "picture-card", modelValue: [] };
+    // 未配置 item disabled → 跟随表单禁用，入口不渲染
+    let wrapper = mountInForm(true, cardProps);
+    await flushPromises();
+    let up = wrapper.findComponent(UploadPro);
+    expect(up.find(".upload-pro__card-paste").exists()).toBe(false);
+
+    // item 显式 disabled=false → 入口渲染且 input 未被禁用
+    wrapper = mountInForm(true, { ...cardProps, disabled: false });
+    await flushPromises();
+    up = wrapper.findComponent(UploadPro);
+    expect(up.find(".upload-pro__card-paste").exists()).toBe(true);
+    expect(
+      up.find(".upload-pro__card-paste input").attributes("disabled"),
+    ).toBeUndefined();
   });
 
   it("FormPro 集成：表单 disabled 透传到 UploadPro；itemRender.props.disabled=false 覆盖恢复", async () => {
@@ -872,6 +895,265 @@ describe("UploadPro 禁用态：item disabled 优先于 el-form disabled", () =>
     expect(up.find(".el-icon--close").exists()).toBe(true);
   });
 });
+
+// 禁用态组合矩阵：三种列表形态 × item disabled 三态（未配置 / true / false）× 表单 disabled 两态。
+// 期望 mergedDisabled = item 显式值 ?? 表单值 ?? false：item 显式配置永远压过表单，未配置时跟随表单。
+// 每格同时校验五条链路：粘贴入口渲染、入口 input 可交互、ElUpload / 触发按钮禁用、
+// 文件行删除入口、真实 paste 事件入队，避免任一链路再次出现「表单禁用压过 item 配置」。
+describe("UploadPro 禁用态矩阵（listType × item disabled × form disabled）", () => {
+  const MODES = [
+    {
+      listType: "picture-card",
+      entry: ".upload-pro__card-paste",
+      deleteSelector: ".el-upload-list__item-delete",
+      hasButton: false,
+    },
+    {
+      listType: "text",
+      entry: ".upload-pro__btn-paste",
+      deleteSelector: ".el-icon--close",
+      hasButton: true,
+    },
+    {
+      listType: "picture",
+      entry: ".upload-pro__btn-paste",
+      deleteSelector: ".el-icon--close",
+      hasButton: true,
+    },
+  ];
+  const ITEM_STATES = [
+    { label: "item 未配置", value: undefined },
+    { label: "item disabled=true", value: true },
+    { label: "item disabled=false", value: false },
+  ];
+
+  const mountMatrix = (formDisabled, listType, itemDisabled) =>
+    mount(
+      defineComponent({
+        setup() {
+          return () =>
+            h(ElForm, { disabled: formDisabled }, () =>
+              h(UploadPro, {
+                modelValue: [
+                  { name: "a.pdf", url: "https://example.com/a.pdf" },
+                ],
+                listType,
+                autoUpload: false,
+                ...(itemDisabled === undefined
+                  ? {}
+                  : { disabled: itemDisabled }),
+              }),
+            );
+        },
+      }),
+      { global: globalConfig },
+    );
+
+  MODES.forEach((mode) => {
+    ITEM_STATES.forEach((state) => {
+      [true, false].forEach((formDisabled) => {
+        const expected = state.value ?? formDisabled ?? false;
+        const title = `${mode.listType} / ${state.label} / 表单${
+          formDisabled ? "禁用" : "启用"
+        } → mergedDisabled=${expected}`;
+        it(title, async () => {
+          const wrapper = mountMatrix(
+            formDisabled,
+            mode.listType,
+            state.value,
+          );
+          await flushPromises();
+          const up = wrapper.findComponent(UploadPro);
+          const entry = up.find(mode.entry);
+
+          // ① 粘贴入口：仅未禁用时渲染
+          expect(entry.exists()).toBe(!expected);
+          // ② 入口 input 的禁用态必须与 mergedDisabled 一致：
+          //    ElInput 在 el-form 内会自动继承表单级禁用，必须被显式 false 覆盖
+          if (!expected) {
+            expect(entry.find("input").attributes("disabled")).toBeUndefined();
+          }
+          // ③ el-upload 与触发按钮同源禁用
+          expect(
+            up.findComponent({ name: "ElUpload" }).props("disabled"),
+          ).toBe(expected);
+          if (mode.hasButton) {
+            expect(
+              up.findComponent({ name: "ElButton" }).props("disabled"),
+            ).toBe(expected);
+          }
+          // ④ 文件行删除入口：仅未禁用时渲染
+          expect(up.find(mode.deleteSelector).exists()).toBe(!expected);
+
+          // ⑤ 真实 paste 事件：未禁用入队（1 → 2），禁用时被忽略（保持 1）
+          const png = new File(["x"], "pasted.png", { type: "image/png" });
+          const target = expected
+            ? up.find(".upload-pro").element // 禁用时入口不存在，事件落在根节点
+            : entry.find("input").element;
+          const ev = dispatchImagePaste(target, [png]);
+          await flushPromises();
+          expect(ev.defaultPrevented).toBe(!expected);
+          expect(up.findAll(".el-upload-list__item").length).toBe(
+            expected ? 1 : 2,
+          );
+        });
+      });
+    });
+  });
+
+  // 拖拽模式没有粘贴入口（触发区整体是 dragger），禁用态仍只由 mergedDisabled 决定
+  it("drag 模式：无粘贴入口，item disabled=false 覆盖表单禁用后 ElUpload 仍可用", async () => {
+    const dragWrapper = mount(
+      defineComponent({
+        setup() {
+          return () =>
+            h(ElForm, { disabled: true }, () =>
+              h(UploadPro, {
+                modelValue: [],
+                listType: "text",
+                drag: true,
+                disabled: false,
+              }),
+            );
+        },
+      }),
+      { global: globalConfig },
+    );
+    await flushPromises();
+    const dragUp = dragWrapper.findComponent(UploadPro);
+    expect(dragUp.find(".upload-pro__card-paste").exists()).toBe(false);
+    expect(dragUp.find(".upload-pro__btn-paste").exists()).toBe(false);
+    expect(
+      dragUp.findComponent({ name: "ElUpload" }).props("disabled"),
+    ).toBe(false);
+  });
+
+  it("pasteable=false 时即便 item disabled=false 也不渲染粘贴入口", async () => {
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          return () =>
+            h(ElForm, { disabled: true }, () =>
+              h(UploadPro, {
+                modelValue: [],
+                listType: "text",
+                pasteable: false,
+                disabled: false,
+              }),
+            );
+        },
+      }),
+      { global: globalConfig },
+    );
+    await flushPromises();
+    const up = wrapper.findComponent(UploadPro);
+    expect(up.find(".upload-pro__btn-paste").exists()).toBe(false);
+    expect(up.findComponent({ name: "ElUpload" }).props("disabled")).toBe(
+      false,
+    );
+  });
+
+  it("编程式 pasteImages：item disabled=false 覆盖表单禁用后入队，表单禁用且未配置时忽略", async () => {
+    const mountWith = (itemDisabled) =>
+      mount(
+        defineComponent({
+          setup() {
+            return () =>
+              h(ElForm, { disabled: true }, () =>
+                h(UploadPro, {
+                  ref: "up",
+                  modelValue: [],
+                  listType: "picture-card",
+                  autoUpload: false,
+                  ...(itemDisabled === undefined
+                    ? {}
+                    : { disabled: itemDisabled }),
+                }),
+              );
+          },
+        }),
+        { global: globalConfig },
+      );
+
+    const png = new File(["x"], "paste.png", { type: "image/png" });
+
+    // item 未配置 → 跟随表单禁用，忽略编程式粘贴
+    let wrapper = mountWith(undefined);
+    await flushPromises();
+    let up = wrapper.findComponent(UploadPro);
+    up.vm.pasteImages([png]);
+    await flushPromises();
+    expect(up.findAll(".el-upload-list__item").length).toBe(0);
+
+    // item disabled=false → 覆盖表单禁用，正常入队
+    wrapper = mountWith(false);
+    await flushPromises();
+    up = wrapper.findComponent(UploadPro);
+    up.vm.pasteImages([png]);
+    await flushPromises();
+    expect(up.findAll(".el-upload-list__item").length).toBe(1);
+  });
+
+  it("FormPro 集成：disabledWhen 动态禁用与 itemRender.props.disabled=false 的叠加优先级", async () => {
+    const fileValue = [{ name: "a.pdf", url: "https://example.com/a.pdf" }];
+    const makeForm = (lock, itemDisabled) =>
+      mount(FormPro, {
+        props: {
+          modelValue: { lock, files: fileValue },
+          disabled: true,
+          items: [
+            {
+              prop: "files",
+              label: "附件",
+              // 动态禁用：lock 为 true 时禁用，与静态配置/表单级为「或」关系
+              disabledWhen: (ctx) => ctx.data.lock === true,
+              itemRender: {
+                name: "UploadPro",
+                props: {
+                  listType: "text",
+                  ...(itemDisabled === undefined
+                    ? {}
+                    : { disabled: itemDisabled }),
+                },
+              },
+            },
+          ],
+        },
+        global: globalConfig,
+      });
+
+    // 动态禁用命中 → 压过 item disabled=false
+    let wrapper = makeForm(true, false);
+    await flushPromises();
+    let up = wrapper.findComponent(UploadPro);
+    expect(up.find(".upload-pro__btn-paste").exists()).toBe(false);
+    expect(up.findComponent({ name: "ElUpload" }).props("disabled")).toBe(
+      true,
+    );
+
+    // 动态禁用未命中 + item disabled=false → 覆盖表单禁用
+    wrapper = makeForm(false, false);
+    await flushPromises();
+    up = wrapper.findComponent(UploadPro);
+    expect(up.find(".upload-pro__btn-paste").exists()).toBe(true);
+    expect(up.findComponent({ name: "ElUpload" }).props("disabled")).toBe(
+      false,
+    );
+    expect(
+      up.find(".upload-pro__btn-paste input").attributes("disabled"),
+    ).toBeUndefined();
+
+    // 动态禁用未命中 + item 未配置 → 跟随表单禁用
+    wrapper = makeForm(false, undefined);
+    await flushPromises();
+    up = wrapper.findComponent(UploadPro);
+    expect(up.find(".upload-pro__btn-paste").exists()).toBe(false);
+    expect(up.findComponent({ name: "ElUpload" }).props("disabled")).toBe(
+      true,
+    );
+  });
+});
+
 
 // 回归：原先在同一 ElUpload 上写了两个同名 #file 插槽（v-if=isCard / v-if=!isCard），
 // Volar 会报 X_V_SLOT_DUPLICATE_SLOT_NAMES 红色波浪线。修复为「单个 #file 插槽 +
