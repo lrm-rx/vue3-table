@@ -7,6 +7,14 @@ export const STATUS_COLORS = {
   rejected: "#e6a23c",
 };
 
+// 当前节点使用同色系加深一档，保证与节点圆点配色协调且文字对比更强。
+export const STATUS_EMPHASIS_COLORS = {
+  pending: "#8b8f98",
+  completed: "#4f9a2a",
+  processing: "#2f7bd6",
+  rejected: "#b3741b",
+};
+
 export const STATUS_LABELS = {
   pending: "未流转",
   completed: "已完成",

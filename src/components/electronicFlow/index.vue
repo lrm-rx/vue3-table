@@ -13,6 +13,7 @@ import {
   createFlowLayout,
   NODE_RADIUS,
   STATUS_COLORS,
+  STATUS_EMPHASIS_COLORS,
   STATUS_LABELS,
 } from "./layout";
 
@@ -50,6 +51,14 @@ const props = defineProps({
     type: Function,
     default: null,
   },
+  nameFontSize: {
+    type: [Number, String],
+    default: 14,
+  },
+  timeFontSize: {
+    type: [Number, String],
+    default: 12,
+  },
 });
 
 const emit = defineEmits([
@@ -78,8 +87,12 @@ let lastWidth = 0;
 
 const getStatus = (node) => STATUS_COLORS[node.status] ? node.status : "pending";
 const getColor = (node) => STATUS_COLORS[getStatus(node)];
+const getEmphasisColor = (node) =>
+  STATUS_EMPHASIS_COLORS[getStatus(node)] || STATUS_COLORS[getStatus(node)];
 const isSwitchable = (node) => getStatus(node) !== "pending";
 const isActive = (node) => node.id === currentNodeId.value;
+const getTextColor = (node) => (isActive(node) ? getEmphasisColor(node) : getColor(node));
+const toCssSize = (value) => (typeof value === "number" ? `${value}px` : value);
 const canShowHandler = (node) => props.showHandler && isSwitchable(node);
 const getNodeData = (id) => props.nodes.find((node) => node.id === id);
 
@@ -220,10 +233,10 @@ function renderChart() {
     .attr("class", (node) =>
       `electronic-flow__circle${isSwitchable(node) ? " is-clickable" : ""}`,
     )
-    .attr("r", NODE_RADIUS)
-    .attr("fill", getColor)
-    .attr("stroke", (node) => (isActive(node) ? getColor(node) : "#fff"))
-    .attr("stroke-width", (node) => (isActive(node) ? 5 : 3))
+    .attr("r", (node) => (isActive(node) ? NODE_RADIUS + 2 : NODE_RADIUS))
+    .attr("fill", (node) => (isActive(node) ? getEmphasisColor(node) : getColor(node)))
+    .attr("stroke", "#fff")
+    .attr("stroke-width", (node) => (isActive(node) ? 1 : 3))
     .attr("tabindex", (node) => (isSwitchable(node) ? 0 : null))
     .attr("role", (node) => (isSwitchable(node) ? "button" : "img"))
     .attr("aria-disabled", (node) => (isSwitchable(node) ? "false" : "true"))
@@ -280,7 +293,8 @@ function renderChart() {
     .attr("class", "electronic-flow__node-name")
     .attr("text-anchor", "middle")
     .attr("y", -16)
-    .attr("fill", getColor)
+    .style("font-size", toCssSize(props.nameFontSize))
+    .attr("fill", getTextColor)
     .text((node) => node.name);
 
   nodeGroups
@@ -288,7 +302,8 @@ function renderChart() {
     .attr("class", "electronic-flow__node-time")
     .attr("text-anchor", "middle")
     .attr("y", 24)
-    .attr("fill", getColor)
+    .style("font-size", toCssSize(props.timeFontSize))
+    .attr("fill", getTextColor)
     .text((node) => node.time || "--");
 }
 
@@ -313,6 +328,8 @@ watch(
     props.branchFromNode,
     props.branchLineType,
     props.defaultBranchExpanded,
+    props.nameFontSize,
+    props.timeFontSize,
     branchExpansionOverrides.value,
   ],
   () => nextTick(renderChart),
@@ -475,16 +492,22 @@ defineExpose({ refresh: renderChart });
   }
 
   :deep(.electronic-flow__node-name) {
-    font-size: 13px;
     font-weight: 600;
     pointer-events: none;
     user-select: none;
   }
 
   :deep(.electronic-flow__node-time) {
-    font-size: 12px;
     pointer-events: none;
     user-select: none;
+  }
+
+  :deep(.electronic-flow__node.is-active .electronic-flow__node-name) {
+    font-weight: 700;
+  }
+
+  :deep(.electronic-flow__node.is-active .electronic-flow__node-time) {
+    font-weight: 600;
   }
 }
 </style>

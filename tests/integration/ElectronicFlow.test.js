@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { mount } from "@vue/test-utils";
 import ElectronicFlow from "../../src/components/electronicFlow/index.vue";
-import { STATUS_COLORS } from "../../src/components/electronicFlow/layout";
+import { STATUS_COLORS, STATUS_EMPHASIS_COLORS } from "../../src/components/electronicFlow/layout";
 
 const nodes = [
   { id: "done", name: "已完成节点", status: "completed", handler: "张三" },
@@ -220,6 +220,73 @@ describe("ElectronicFlow 状态与节点渲染", () => {
 
     await groups[4].find("circle").trigger("click");
     expect(wrapper.emitted("click")).toBeUndefined();
+  });
+
+  it("名称与时间字号支持自定义并在变化时重新渲染", async () => {
+    mountFlow({ nameFontSize: 16, timeFontSize: 13 });
+
+    expect(wrapper.find(".electronic-flow__node-name").element.style.fontSize).toBe("16px");
+    expect(wrapper.find(".electronic-flow__node-time").element.style.fontSize).toBe("13px");
+
+    await wrapper.setProps({ nameFontSize: "0.9rem", timeFontSize: 11 });
+    await flushRender();
+
+    expect(wrapper.find(".electronic-flow__node-name").element.style.fontSize).toBe("0.9rem");
+    expect(wrapper.find(".electronic-flow__node-time").element.style.fontSize).toBe("11px");
+  });
+
+  it("名称与时间默认字号分别为 14px 与 12px", () => {
+    mountFlow();
+
+    expect(wrapper.find(".electronic-flow__node-name").element.style.fontSize).toBe("14px");
+    expect(wrapper.find(".electronic-flow__node-time").element.style.fontSize).toBe("12px");
+  });
+
+  it("激活节点圆点更大更深，文字与圆点同步使用强调色", () => {
+    mountFlow();
+    const activeGroup = wrapper.find(".electronic-flow__node.is-active");
+    const activeCircle = activeGroup.find("circle");
+
+    expect(activeCircle.attributes("r")).toBe("12");
+    expect(activeCircle.attributes("fill")).toBe(STATUS_EMPHASIS_COLORS.completed);
+    expect(activeCircle.attributes("stroke")).toBe("#fff");
+    expect(activeCircle.attributes("stroke-width")).toBe("1");
+    expect(activeGroup.find(".electronic-flow__node-name").attributes("fill"))
+      .toBe(STATUS_EMPHASIS_COLORS.completed);
+    expect(activeGroup.find(".electronic-flow__node-time").attributes("fill"))
+      .toBe(STATUS_EMPHASIS_COLORS.completed);
+
+    const normalGroup = wrapper.findAll(".electronic-flow__node")[1];
+    expect(normalGroup.find("circle").attributes("r")).toBe("10");
+    expect(normalGroup.find("circle").attributes("fill")).toBe(STATUS_COLORS.processing);
+    expect(normalGroup.find("circle").attributes("stroke-width")).toBe("3");
+    expect(normalGroup.find(".electronic-flow__node-name").attributes("fill"))
+      .toBe(STATUS_COLORS.processing);
+  });
+
+  it("切换激活节点后强调色随状态迁移，原节点恢复常规样式", async () => {
+    mountFlow({ beforeChange: () => true });
+
+    await getCircles()[1].trigger("click");
+    await flushRender();
+
+    const activeGroup = wrapper.find(".electronic-flow__node.is-active");
+    expect(activeGroup.find("circle").attributes("fill")).toBe(STATUS_EMPHASIS_COLORS.processing);
+    expect(activeGroup.find("circle").attributes("r")).toBe("12");
+
+    const previousGroup = wrapper.findAll(".electronic-flow__node")[0];
+    expect(previousGroup.find("circle").attributes("fill")).toBe(STATUS_COLORS.completed);
+    expect(previousGroup.find("circle").attributes("r")).toBe("10");
+    expect(previousGroup.find(".electronic-flow__node-name").attributes("fill"))
+      .toBe(STATUS_COLORS.completed);
+  });
+
+  it("四种状态的强调色与基础色不同且互相可区分", () => {
+    Object.keys(STATUS_COLORS).forEach((status) => {
+      expect(STATUS_EMPHASIS_COLORS[status]).toBeTruthy();
+      expect(STATUS_EMPHASIS_COLORS[status]).not.toBe(STATUS_COLORS[status]);
+    });
+    expect(new Set(Object.values(STATUS_EMPHASIS_COLORS)).size).toBe(4);
   });
 
   it("外部更新 activeNodeId 只更新选中样式，不重复触发 change", async () => {
