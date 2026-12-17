@@ -177,13 +177,15 @@ const resetPersistColumns = () => {
 };
 
 // 场景八：表头换行开关
+// 注意：必须使用「宽度小于标题」的列（显式 width）才能看到换行差异；
+// 自动列宽会按标题把列撑开，开/关表头换行都不会产生视觉变化。
 const headerWrapEnabled = ref(false);
 const wrapColumns = [
-  { field: "name", title: "用户姓名", sortable: true },
-  { field: "email", title: "电子邮箱地址", sortable: true },
-  { field: "phone", title: "联系电话号码" },
-  { field: "address", title: "详细居住地址信息（省市区街道门牌号）" },
-  { field: "remark", title: "备注说明信息", filterType: "FilterInput" },
+  { field: "name", title: "用户姓名", width: 50, sortable: true },
+  { field: "email", title: "电子邮箱地址", width: 60, sortable: true },
+  { field: "phone", title: "联系电话号码", width: 60 },
+  { field: "address", title: "详细居住地址信息", width: 90 },
+  { field: "remark", title: "备注说明信息", width: 60, filterType: "FilterInput" },
 ];
 </script>
 
@@ -343,7 +345,11 @@ const wrapColumns = [
         <b>场景八：表头换行开关与自动列宽共存</b>
       </template>
       <p class="auto-width-demo__tip">
-        预期：默认单行省略；开启表头换行后长标题完整换行显示，两种模式下列宽计算均不报错、不遮挡图标。
+        预期：关闭时表头单行省略（悬停显示完整标题），表头高度约 40px；
+        开启后标题完整换行显示，表头高度随行数增加，列宽与图标位置保持正常。
+        <br />
+        说明：本场景列宽为显式配置（小于标题宽度），因此能看到明显换行差异；
+        自动列宽会按标题把列撑开，开 / 关表头换行不会产生视觉变化。
       </p>
       <el-switch
         v-model="headerWrapEnabled"
