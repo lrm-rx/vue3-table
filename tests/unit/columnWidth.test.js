@@ -4,6 +4,7 @@ import {
   AUTO_COLUMN_WIDTH_FLAG,
   computeAutoColumnWidth,
   estimateTextWidth,
+  isRequiredColumn,
   markAutoColumnWidth,
   measureTextWidth,
   normalizeAutoColumnWidthConfig,
@@ -59,7 +60,22 @@ describe("computeAutoColumnWidth", () => {
         { title: "姓名", sortable: true, filters: [{ data: {} }], editRender: { name: "ElInput" } },
         cfg,
       ),
-    ).toBe(87);
+    ).toBe(90);
+  });
+
+  it("必填列额外预留星号宽度", () => {
+    expect(
+      computeAutoColumnWidth(
+        {
+          title: "姓名",
+          sortable: true,
+          filters: [{ data: {} }],
+          editRender: { name: "ElInput" },
+        },
+        cfg,
+        { isRequired: true },
+      ),
+    ).toBe(100);
   });
 
   it("结果受 maxWidth 上限约束，且上限不低于下限", () => {
@@ -107,5 +123,24 @@ describe("拖拽下限：自动列宽可继续调小", () => {
     expect(resolveColumnDragMinWidth(column, false)).toBe(
       AUTO_COLUMN_WIDTH_DEFAULTS.resizableMinWidth,
     );
+  });
+});
+
+describe("必填列识别（预留星号宽度）", () => {
+  it("列自身 rules 命中 required", () => {
+    expect(isRequiredColumn({ rules: [{ required: true }] })).toBe(true);
+    expect(isRequiredColumn({ rules: [{ required: false }] })).toBe(false);
+    expect(isRequiredColumn({ rules: [{ type: "string" }] })).toBe(false);
+  });
+
+  it("回退到表格级 editRules[field]，支持点号字段", () => {
+    const editRules = {
+      name: [{ required: true }],
+      nested: { code: [{ required: true }] },
+    };
+    expect(isRequiredColumn({ field: "name" }, editRules)).toBe(true);
+    expect(isRequiredColumn({ field: "nested.code" }, editRules)).toBe(true);
+    expect(isRequiredColumn({ field: "missing" }, editRules)).toBe(false);
+    expect(isRequiredColumn(null, editRules)).toBe(false);
   });
 });

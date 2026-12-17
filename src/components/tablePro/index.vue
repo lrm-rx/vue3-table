@@ -1085,6 +1085,8 @@ const mergedColumns = computed(() =>
     emit,
     autoColumnWidth: props.autoColumnWidth,
     columnMinWidth: props.columnMinWidth,
+    // 必填规则用于在自动列宽中预留表头必填星号宽度（关闭编辑时不渲染星号）
+    editRules: props.editable === false ? null : props.editRules,
   }),
 );
 

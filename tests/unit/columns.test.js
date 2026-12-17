@@ -28,6 +28,7 @@ const makeCtx = (over = {}) => {
     // 与 index.vue 中 autoColumnWidth / columnMinWidth 的 prop 默认值保持一致
     autoColumnWidth: true,
     columnMinWidth: null,
+    editRules: null,
     ...over,
   };
 };
@@ -108,8 +109,35 @@ describe("列宽兜底：显式宽度 > columnMinWidth > 自动计算", () => {
         editRender: { name: "ElInput" },
       },
     ]);
-    // 标题 24 + 内边距 12 + 图标 3 * 17 = 87
-    expect(result[0].minWidth).toBe(87);
+    // 标题 24 + 内边距 12 + 图标 3 * 18 = 90
+    expect(result[0].minWidth).toBe(90);
+  });
+
+  it("必填规则的列额外预留星号宽度", () => {
+    const { result } = run(
+      [
+        {
+          field: "a",
+          title: "姓名",
+          sortable: true,
+          filterType: "FilterInput",
+          editRender: { name: "ElInput" },
+        },
+      ],
+      { editRules: { a: [{ required: true, message: "必填" }] } },
+    );
+    // 标题 24 + 内边距 12 + 图标 3 * 18 + 星号 10 = 100
+    expect(result[0].minWidth).toBe(100);
+  });
+
+  it("自定义表头（headerRender / slots.header）不按 title 计算，避免表头内容被挤压", () => {
+    const { result } = run([
+      { field: "a", title: "手机号", headerRender: () => h("span", null, "📱 手机号") },
+      { field: "b", title: "姓名", slots: { header: () => h("span", null, "姓名（插槽）") } },
+    ]);
+    // 保留公共配置默认宽度
+    expect(result[0].minWidth).toBe(120);
+    expect(result[1].minWidth).toBe(120);
   });
 
   it("columnMinWidth 优先于自动计算，统一作用于未配置宽度的列", () => {

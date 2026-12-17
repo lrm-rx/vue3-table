@@ -51,7 +51,12 @@ import {
 import TextareaPopoverEdit from "../editors/TextareaPopoverEdit.vue";
 import { FILTER_DEFAULTS, isFilterActive } from "../filters/filter-config.js";
 import { cloneFilterData, buildFilterDataFromDefault } from "./filterState.js";
-import { normalizeAutoColumnWidthConfig, computeAutoColumnWidth, markAutoColumnWidth } from "./columnWidth.js";
+import {
+  normalizeAutoColumnWidthConfig,
+  computeAutoColumnWidth,
+  markAutoColumnWidth,
+  isRequiredColumn,
+} from "./columnWidth.js";
 
 // ========== Element Plus 组件映射（editRender.name -> 组件 + 选项包裹配置）==========
 // 模块作用域常量：每次构建复用时避免重建
@@ -957,7 +962,12 @@ const applyColumnWidth = (ctx, col, rawCol, isSpecialCol) => {
   }
   // 无标题（完全自定义表头）时无可测量文本，保留公共配置 / 列自身配置结果
   if (!ctx.autoColumnWidth || col.title == null || col.title === '') return
-  col.minWidth = computeAutoColumnWidth(col, ctx.autoColumnWidth)
+  // 自定义表头（headerRender / slots.header）渲染内容与 title 不一致，
+  // 按 title 计算会偏窄导致标题被挤压，保留公共配置 / 列自身配置宽度
+  if (rawCol.headerRender || col.headerRender || (col.slots && col.slots.header)) return
+  col.minWidth = computeAutoColumnWidth(col, ctx.autoColumnWidth, {
+    isRequired: isRequiredColumn(col, ctx.editRules),
+  })
   markAutoColumnWidth(col)
 }
 
@@ -1043,6 +1053,8 @@ export const buildColumns = (config) => {
     // 列宽兜底：未显式配置宽度的列按表头自动计算 / 使用表级统一最小列宽
     autoColumnWidth: normalizeAutoColumnWidthConfig(cfg.autoColumnWidth),
     columnMinWidth: cfg.columnMinWidth != null ? cfg.columnMinWidth : null,
+    // 必填规则：用于预留表头必填星号宽度
+    editRules: cfg.editRules || null,
   }
 
   return (cfg.columns || []).map((c) => transformColumn(ctx, c)).filter(Boolean)

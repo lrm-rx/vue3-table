@@ -20,12 +20,16 @@ export const AUTO_COLUMN_WIDTH_DEFAULTS = {
   minWidth: 80,
   // 自动计算结果上限（超长标题列截断并由 title 悬停展示完整内容）
   maxWidth: 320,
-  // 单元格左右内边距 + 边框预算（vxe 默认左右各 6px + 边框）
+  // 单元格左右内边距 + 边框预算（vxe small 尺寸左右各 6px）
   padding: 12,
   // 表头字号（TablePro 默认 size=small，表格字号 12px）
   fontSize: 12,
-  // 每个表头图标（排序 / 过滤 / 编辑）额外预留宽度（实测约 16.8px）
-  iconWidth: 17,
+  // 表头字重（vxe 表头默认 700，粗体文本更宽，测量需一致）
+  fontWeight: 700,
+  // 每个普通表头图标（排序 / 过滤 / 编辑）预留宽度（实测 17~18px）
+  iconWidth: 18,
+  // 必填星号预留宽度（实测约 10px）
+  requiredIconWidth: 10,
   // 自动列宽只作为默认宽度：用户拖拽可继续调小，此处为拖拽下限
   resizableMinWidth: 40,
   fontFamily: DEFAULT_FONT_FAMILY,
@@ -81,14 +85,16 @@ export const measureTextWidth = (text, config = {}) => {
   const str = text == null ? '' : String(text)
   if (!str) return 0
   const fontSize = Number(config.fontSize) || AUTO_COLUMN_WIDTH_DEFAULTS.fontSize
+  const fontWeight = Number(config.fontWeight) || AUTO_COLUMN_WIDTH_DEFAULTS.fontWeight
   const fontFamily = config.fontFamily || DEFAULT_FONT_FAMILY
-  const cacheKey = `${fontSize}|${fontFamily}|${str}`
+  const cacheKey = `${fontSize}|${fontWeight}|${fontFamily}|${str}`
   const cached = TEXT_WIDTH_CACHE.get(cacheKey)
   if (cached != null) return cached
   let width = 0
   const span = getMeasureSpan()
   if (span) {
     span.style.font = `${fontSize}px ${fontFamily}`
+    span.style.fontWeight = String(fontWeight)
     span.textContent = str
     width = span.getBoundingClientRect
       ? Math.ceil(span.getBoundingClientRect().width)
@@ -146,19 +152,42 @@ const countHeaderIcons = (col) => {
   return count
 }
 
+const getByPath = (target, path) => {
+  if (!target || path == null) return null
+  return String(path)
+    .split('.')
+    .reduce((result, key) => (result == null ? result : result[key]), target)
+}
+
+/**
+ * 判断列是否配置了必填规则（vxe 会在表头渲染必填星号，需预留宽度）
+ * 列自身 rules 优先，其次取表格级 editRules[field]（支持点号字段）
+ * @param {Object} col 列配置
+ * @param {Object} editRules 表格级校验规则
+ */
+export const isRequiredColumn = (col, editRules) => {
+  if (!col) return false
+  const rules = col.rules || getByPath(editRules, col.field)
+  return Array.isArray(rules) && rules.some((rule) => !!(rule && rule.required))
+}
+
 /**
  * 计算单列自动最小列宽
  * @param {Object} col 已转换的列配置（含 title / sortable / filters / editRender 等）
  * @param {Object} config 归一化后的自动列宽配置
+ * @param {Object} options 附加信息（isRequired：是否必填列）
  * @returns {number} px
  */
-export const computeAutoColumnWidth = (col, config) => {
+export const computeAutoColumnWidth = (col, config, options = {}) => {
   const cfg = config || AUTO_COLUMN_WIDTH_DEFAULTS
   const title = col && col.title != null ? String(col.title) : ''
   const titleWidth = measureTextWidth(title, cfg)
   const iconWidth = Number(cfg.iconWidth) || AUTO_COLUMN_WIDTH_DEFAULTS.iconWidth
+  const requiredIconWidth =
+    Number(cfg.requiredIconWidth) || AUTO_COLUMN_WIDTH_DEFAULTS.requiredIconWidth
   const padding = Number(cfg.padding) || AUTO_COLUMN_WIDTH_DEFAULTS.padding
-  const width = Math.ceil(titleWidth + countHeaderIcons(col) * iconWidth + padding)
+  const iconTotal = countHeaderIcons(col) * iconWidth + (options.isRequired ? requiredIconWidth : 0)
+  const width = Math.ceil(titleWidth + iconTotal + padding)
   const minWidth = Number(cfg.minWidth) || AUTO_COLUMN_WIDTH_DEFAULTS.minWidth
   const maxWidth = Math.max(minWidth, Number(cfg.maxWidth) || AUTO_COLUMN_WIDTH_DEFAULTS.maxWidth)
   return Math.min(Math.max(width, minWidth), maxWidth)
