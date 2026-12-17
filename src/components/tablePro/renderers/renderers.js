@@ -11,7 +11,7 @@
  * - renderFilter 返回面板内容（body + footer），vxe 会将其放入筛选 popover
  */
 import { h } from 'vue'
-import { VxeUI } from '@vxe-ui/core'
+import { VxeUI } from 'vxe-pc-ui'
 import FilterPanel from '../filters/FilterPanel.vue'
 
 const FILTER_NAMES = [
