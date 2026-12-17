@@ -12,6 +12,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    ActivityFlow: typeof import('./../components/activityFlow/index.vue')['default']
     AutoSave: typeof import('./../components/mdEditor/extensions/AutoSave.vue')['default']
     BaseAvatar: typeof import('./../components/comment/base/BaseAvatar.vue')['default']
     BaseTextarea: typeof import('./../components/comment/base/BaseTextarea.vue')['default']
@@ -63,12 +64,15 @@ declare module 'vue' {
     ElTable: typeof import('element-plus/es')['ElTable']
     ElTableColumn: typeof import('element-plus/es')['ElTableColumn']
     ElTag: typeof import('element-plus/es')['ElTag']
+    ElTooltip: typeof import('element-plus/es')['ElTooltip']
     FilterCheckbox: typeof import('./../components/tablePro/filters/FilterCheckbox.vue')['default']
     FilterDateRange: typeof import('./../components/tablePro/filters/FilterDateRange.vue')['default']
     FilterInput: typeof import('./../components/tablePro/filters/FilterInput.vue')['default']
     FilterNumberRange: typeof import('./../components/tablePro/filters/FilterNumberRange.vue')['default']
     FilterPanel: typeof import('./../components/tablePro/filters/FilterPanel.vue')['default']
     FloatBall: typeof import('./../components/floatBall/index.vue')['default']
+    FlowGroup: typeof import('./../components/activityFlow/FlowGroup.vue')['default']
+    FlowItem: typeof import('./../components/activityFlow/FlowItem.vue')['default']
     FormBlock: typeof import('./../components/formPro/FormBlock.vue')['default']
     FormGroupToggle: typeof import('./../components/formPro/FormGroupToggle.vue')['default']
     FormPro: typeof import('./../components/formPro/index.vue')['default']
@@ -92,6 +96,7 @@ declare module 'vue' {
 
 // For TSX support
 declare global {
+  const ActivityFlow: typeof import('./../components/activityFlow/index.vue')['default']
   const AutoSave: typeof import('./../components/mdEditor/extensions/AutoSave.vue')['default']
   const BaseAvatar: typeof import('./../components/comment/base/BaseAvatar.vue')['default']
   const BaseTextarea: typeof import('./../components/comment/base/BaseTextarea.vue')['default']
@@ -143,12 +148,15 @@ declare global {
   const ElTable: typeof import('element-plus/es')['ElTable']
   const ElTableColumn: typeof import('element-plus/es')['ElTableColumn']
   const ElTag: typeof import('element-plus/es')['ElTag']
+  const ElTooltip: typeof import('element-plus/es')['ElTooltip']
   const FilterCheckbox: typeof import('./../components/tablePro/filters/FilterCheckbox.vue')['default']
   const FilterDateRange: typeof import('./../components/tablePro/filters/FilterDateRange.vue')['default']
   const FilterInput: typeof import('./../components/tablePro/filters/FilterInput.vue')['default']
   const FilterNumberRange: typeof import('./../components/tablePro/filters/FilterNumberRange.vue')['default']
   const FilterPanel: typeof import('./../components/tablePro/filters/FilterPanel.vue')['default']
   const FloatBall: typeof import('./../components/floatBall/index.vue')['default']
+  const FlowGroup: typeof import('./../components/activityFlow/FlowGroup.vue')['default']
+  const FlowItem: typeof import('./../components/activityFlow/FlowItem.vue')['default']
   const FormBlock: typeof import('./../components/formPro/FormBlock.vue')['default']
   const FormGroupToggle: typeof import('./../components/formPro/FormGroupToggle.vue')['default']
   const FormPro: typeof import('./../components/formPro/index.vue')['default']

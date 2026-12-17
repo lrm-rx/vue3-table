@@ -116,6 +116,12 @@ const routes = [
         meta: { title: "电子流程图 ElectronicFlow", icon: "Share" },
       },
       {
+        path: "activity-flow",
+        name: "ActivityFlow",
+        component: () => import("@/views/ActivityFlowDemo.vue"),
+        meta: { title: "活动开展图 ActivityFlow", icon: "DataLine" },
+      },
+      {
         path: "float-ball",
         name: "FloatBall",
         component: () => import("@/views/FloatBallDemo.vue"),
