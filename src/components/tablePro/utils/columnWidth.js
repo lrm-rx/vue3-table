@@ -20,14 +20,20 @@ export const AUTO_COLUMN_WIDTH_DEFAULTS = {
   minWidth: 80,
   // 自动计算结果上限（超长标题列截断并由 title 悬停展示完整内容）
   maxWidth: 320,
-  // 单元格左右内边距 + 边框预算（vxe 默认左右各 8px + 边框）
-  padding: 24,
-  // 表头字号（文本测量基准）
-  fontSize: 14,
-  // 每个表头图标（排序 / 过滤 / 编辑）额外预留宽度
-  iconWidth: 22,
+  // 单元格左右内边距 + 边框预算（vxe 默认左右各 6px + 边框）
+  padding: 12,
+  // 表头字号（TablePro 默认 size=small，表格字号 12px）
+  fontSize: 12,
+  // 每个表头图标（排序 / 过滤 / 编辑）额外预留宽度（实测约 16.8px）
+  iconWidth: 17,
+  // 自动列宽只作为默认宽度：用户拖拽可继续调小，此处为拖拽下限
+  resizableMinWidth: 40,
   fontFamily: DEFAULT_FONT_FAMILY,
 }
+
+// 列参数标记：该列的宽度由自动列宽 / columnMinWidth 兜底，
+// 拖拽调整时允许小于该值（显式配置 width / minWidth 的列不标记，保持原下限）
+export const AUTO_COLUMN_WIDTH_FLAG = "__tableProAutoWidth"
 
 // 中日韩文字 / 全角标点：按 1em 估算；其余（ASCII 等）按约 0.55em 估算
 const CJK_RE = /[\u2e80-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef\u3000-\u303f]/
@@ -103,6 +109,31 @@ export const normalizeAutoColumnWidthConfig = (option) => {
   if (!option) return null
   const custom = option === true ? {} : option
   return { ...AUTO_COLUMN_WIDTH_DEFAULTS, ...custom }
+}
+
+/**
+ * 标记该列宽度来自自动计算 / columnMinWidth 兜底（params 上打内部标记）
+ * 仅这类列的拖拽下限会被放宽，显式配置 width / minWidth 的列保持原下限
+ * @param {Object} col 已转换的列配置
+ */
+export const markAutoColumnWidth = (col) => {
+  if (!col) return
+  const params = col.params && typeof col.params === 'object' ? col.params : {}
+  col.params = { ...params, [AUTO_COLUMN_WIDTH_FLAG]: true }
+}
+
+/**
+ * 拖拽调整列宽时的最小宽度（vxe resizableConfig.minWidth 回调）
+ * 自动列宽只作为默认宽度：返回较小下限，允许用户把列拖得比自动值更窄并写入个性化配置；
+ * 非自动列返回 'auto'，交给 vxe 原有逻辑（尊重列自身 minWidth）
+ * @param {Object} column vxe 内部列
+ * @param {boolean|Object} option autoColumnWidth prop
+ * @returns {number|'auto'}
+ */
+export const resolveColumnDragMinWidth = (column, option) => {
+  if (!column || !column.params || !column.params[AUTO_COLUMN_WIDTH_FLAG]) return 'auto'
+  const cfg = normalizeAutoColumnWidthConfig(option)
+  return (cfg && Number(cfg.resizableMinWidth)) || AUTO_COLUMN_WIDTH_DEFAULTS.resizableMinWidth
 }
 
 // 表头除标题外的图标数量：排序 / 过滤 / 编辑（编辑图标在可编辑列常驻）

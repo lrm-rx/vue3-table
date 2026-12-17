@@ -184,14 +184,19 @@ const onRequestError = (err) => console.error(err);
 | --- | --- | --- | --- |
 | `minWidth` | number | `80` | 自动计算结果下限 |
 | `maxWidth` | number | `320` | 自动计算结果上限（超长标题截断，悬停展示完整内容） |
-| `padding` | number | `24` | 单元格左右内边距 + 边框预算 |
-| `fontSize` | number | `14` | 表头字号（文本测量基准） |
-| `iconWidth` | number | `22` | 每个表头图标（排序 / 过滤 / 编辑）预留宽度 |
+| `padding` | number | `12` | 单元格左右内边距 + 边框预算（vxe small 尺寸左右各 6px） |
+| `fontSize` | number | `12` | 表头字号（TablePro 默认 size=small，表格字号 12px） |
+| `iconWidth` | number | `17` | 每个表头图标（排序 / 过滤 / 编辑）预留宽度（实测约 16.8px） |
+| `resizableMinWidth` | number | `40` | 自动列宽列的拖拽下限，允许用户继续调小 |
 | `fontFamily` | string | Element Plus 默认字体栈 | 文本测量字体 |
 
 > 自动列宽（默认开启）下，`defaultColumnConfig.minWidth` 不再作为兜底，避免固定值覆盖自动计算值；
 > 需要表级统一宽度时请使用 `columnMinWidth`。自动列宽仅测量表头标题，不采样数据内容，
 > 因此列宽不会随数据长短抖动；无 `title` 的自定义表头列沿用 `defaultColumnConfig.minWidth`。
+
+> 自动列宽只是**默认宽度**：用户拖拽列宽时可继续调小（下限 `resizableMinWidth`），
+> 调小后的宽度会按个性化列配置写入浏览器缓存，并在后续渲染中优先于自动计算值；
+> 显式配置了 `width` / `minWidth` 的列不受影响，仍按 vxe 原生拖拽下限逻辑处理。
 
 ---
 

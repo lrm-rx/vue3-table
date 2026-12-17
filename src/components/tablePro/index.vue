@@ -49,6 +49,8 @@ import {
   forEachLeafColumn,
   resolveParamKey,
 } from "./utils/columns.js";
+// 列宽自动计算：拖拽下限放行（自动列宽只作默认宽度，允许用户再调小）
+import { resolveColumnDragMinWidth } from "./utils/columnWidth.js";
 // 过滤/排序状态 → 请求参数（纯函数）
 import { filterStateToParams, sortStateToParams } from "./utils/params.js";
 // 过滤面板草稿快照 + 默认过滤值构建（纯函数）
@@ -2368,6 +2370,8 @@ const gridProps = computed(() => {
     "scroll-x": userScrollXK,
     scrollY: userScrollYC,
     "scroll-y": userScrollYK,
+    resizableConfig: userResizableCamel,
+    "resizable-config": userResizableKebab,
     ...restAttrs
   } = attrs;
   // 用户显式传入的虚拟滚动配置优先级最高（同时兼容新版 virtualXConfig 与已废弃 scrollX）
@@ -2413,6 +2417,12 @@ const gridProps = computed(() => {
       treeConfig: props.treeConfig || undefined,
       expandConfig: props.expandConfig,
       columnConfig: { resizable: true, ...props.columnConfig },
+      // 自动列宽只是默认宽度：拖拽调小时放行到较小下限（显式 minWidth 的列仍交给 vxe 原生逻辑），
+      // 这样用户个性化调小后的列宽可以正常写入浏览器缓存并优先于自动值
+      resizableConfig: {
+        minWidth: ({ column }) => resolveColumnDragMinWidth(column, props.autoColumnWidth),
+        ...(userResizableCamel ?? userResizableKebab),
+      },
       showOverflow: wrapText.value ? false : "tooltip",
       tooltipConfig: resolveTooltipConfig(
         userTooltipConfigCamel || userTooltipConfigKebab,

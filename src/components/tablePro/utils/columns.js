@@ -51,7 +51,7 @@ import {
 import TextareaPopoverEdit from "../editors/TextareaPopoverEdit.vue";
 import { FILTER_DEFAULTS, isFilterActive } from "../filters/filter-config.js";
 import { cloneFilterData, buildFilterDataFromDefault } from "./filterState.js";
-import { normalizeAutoColumnWidthConfig, computeAutoColumnWidth } from "./columnWidth.js";
+import { normalizeAutoColumnWidthConfig, computeAutoColumnWidth, markAutoColumnWidth } from "./columnWidth.js";
 
 // ========== Element Plus 组件映射（editRender.name -> 组件 + 选项包裹配置）==========
 // 模块作用域常量：每次构建复用时避免重建
@@ -952,11 +952,13 @@ const applyColumnWidth = (ctx, col, rawCol, isSpecialCol) => {
   if (rawCol.width != null || rawCol.minWidth != null) return
   if (ctx.columnMinWidth != null) {
     col.minWidth = ctx.columnMinWidth
+    markAutoColumnWidth(col)
     return
   }
   // 无标题（完全自定义表头）时无可测量文本，保留公共配置 / 列自身配置结果
   if (!ctx.autoColumnWidth || col.title == null || col.title === '') return
   col.minWidth = computeAutoColumnWidth(col, ctx.autoColumnWidth)
+  markAutoColumnWidth(col)
 }
 
 // 叶子列处理总入口：按步骤调用各辅助函数

@@ -1,10 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
   AUTO_COLUMN_WIDTH_DEFAULTS,
+  AUTO_COLUMN_WIDTH_FLAG,
   computeAutoColumnWidth,
   estimateTextWidth,
+  markAutoColumnWidth,
   measureTextWidth,
   normalizeAutoColumnWidthConfig,
+  resolveColumnDragMinWidth,
 } from "../../src/components/tablePro/utils/columnWidth.js";
 
 describe("normalizeAutoColumnWidthConfig", () => {
@@ -46,8 +49,8 @@ describe("computeAutoColumnWidth", () => {
     expect(computeAutoColumnWidth({ title: "姓名" }, cfg)).toBe(
       AUTO_COLUMN_WIDTH_DEFAULTS.minWidth,
     );
-    // 10 个中文 * 14 + 默认内边距 24
-    expect(computeAutoColumnWidth({ title: "这是一个很长的列标题" }, cfg)).toBe(164);
+    // 10 个中文 * 12 + 默认内边距 12
+    expect(computeAutoColumnWidth({ title: "这是一个很长的列标题" }, cfg)).toBe(132);
   });
 
   it("sortable / filters / editRender 分别预留图标宽度", () => {
@@ -56,7 +59,7 @@ describe("computeAutoColumnWidth", () => {
         { title: "姓名", sortable: true, filters: [{ data: {} }], editRender: { name: "ElInput" } },
         cfg,
       ),
-    ).toBe(118);
+    ).toBe(87);
   });
 
   it("结果受 maxWidth 上限约束，且上限不低于下限", () => {
@@ -74,5 +77,35 @@ describe("computeAutoColumnWidth", () => {
     expect(
       computeAutoColumnWidth({ sortable: true, filters: [{}] }, cfg),
     ).toBe(AUTO_COLUMN_WIDTH_DEFAULTS.minWidth);
+  });
+});
+
+describe("拖拽下限：自动列宽可继续调小", () => {
+  it("markAutoColumnWidth 在 params 上打标记且不修改原 params", () => {
+    const params = { isAction: true };
+    const col = { field: "a", params };
+    markAutoColumnWidth(col);
+    expect(col.params[AUTO_COLUMN_WIDTH_FLAG]).toBe(true);
+    expect(col.params.isAction).toBe(true);
+    expect(params[AUTO_COLUMN_WIDTH_FLAG]).toBeUndefined();
+    expect(() => markAutoColumnWidth(null)).not.toThrow();
+  });
+
+  it("未标记列返回 auto，交回 vxe 原生下限逻辑", () => {
+    expect(resolveColumnDragMinWidth({ params: {} }, true)).toBe("auto");
+    expect(resolveColumnDragMinWidth({}, true)).toBe("auto");
+    expect(resolveColumnDragMinWidth(null, true)).toBe("auto");
+  });
+
+  it("标记列使用较小拖拽下限，并支持对象配置覆盖", () => {
+    const column = { params: { [AUTO_COLUMN_WIDTH_FLAG]: true } };
+    expect(resolveColumnDragMinWidth(column, true)).toBe(
+      AUTO_COLUMN_WIDTH_DEFAULTS.resizableMinWidth,
+    );
+    expect(resolveColumnDragMinWidth(column, { resizableMinWidth: 60 })).toBe(60);
+    // columnMinWidth 场景（autoColumnWidth 关闭）同样放行
+    expect(resolveColumnDragMinWidth(column, false)).toBe(
+      AUTO_COLUMN_WIDTH_DEFAULTS.resizableMinWidth,
+    );
   });
 });

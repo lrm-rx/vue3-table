@@ -8,6 +8,7 @@ import {
   resolveParamKey,
   wrapBareTextVNodes,
 } from "../../src/components/tablePro/utils/columns.js";
+import { AUTO_COLUMN_WIDTH_FLAG } from "../../src/components/tablePro/utils/columnWidth.js";
 
 // 与 index.vue 中 mergedColumns computed 传参一致
 const makeCtx = (over = {}) => {
@@ -81,12 +82,16 @@ describe("列宽兜底：显式宽度 > columnMinWidth > 自动计算", () => {
     expect(result[2].width).toBe(90);
     // 显式 width 的列不参与自动计算，保留公共配置合并结果
     expect(result[2].minWidth).toBe(120);
+    // 自动兜底的列打上可拖拽调小标记，显式配置宽度的列不标记
+    expect(result[0].params[AUTO_COLUMN_WIDTH_FLAG]).toBe(true);
+    expect(result[1].params?.[AUTO_COLUMN_WIDTH_FLAG]).toBeUndefined();
+    expect(result[2].params?.[AUTO_COLUMN_WIDTH_FLAG]).toBeUndefined();
   });
 
   it("长标题按文本宽度放大，且不超过默认 maxWidth", () => {
     const { result } = run([{ field: "a", title: "这是一个很长的列标题" }]);
-    // 10 个中文 * 14px + 24px 内边距 = 164
-    expect(result[0].minWidth).toBe(164);
+    // 10 个中文 * 12px + 12px 内边距 = 132
+    expect(result[0].minWidth).toBe(132);
     const { result: long } = run([
       { field: "b", title: "超长标题".repeat(20) },
     ]);
@@ -103,8 +108,8 @@ describe("列宽兜底：显式宽度 > columnMinWidth > 自动计算", () => {
         editRender: { name: "ElInput" },
       },
     ]);
-    // 标题 28 + 内边距 24 + 图标 3 * 22 = 118
-    expect(result[0].minWidth).toBe(118);
+    // 标题 24 + 内边距 12 + 图标 3 * 17 = 87
+    expect(result[0].minWidth).toBe(87);
   });
 
   it("columnMinWidth 优先于自动计算，统一作用于未配置宽度的列", () => {
@@ -119,6 +124,9 @@ describe("列宽兜底：显式宽度 > columnMinWidth > 自动计算", () => {
     expect(result[0].minWidth).toBe(160);
     expect(result[1].minWidth).toBe(160);
     expect(result[2].minWidth).toBe(300);
+    // 表级统一列宽同样允许拖拽调小，显式 minWidth 的列保持原下限
+    expect(result[0].params[AUTO_COLUMN_WIDTH_FLAG]).toBe(true);
+    expect(result[2].params?.[AUTO_COLUMN_WIDTH_FLAG]).toBeUndefined();
   });
 
   it("autoColumnWidth=false 时回退到 defaultColumnConfig.minWidth", () => {
