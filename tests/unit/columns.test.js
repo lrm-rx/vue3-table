@@ -24,6 +24,9 @@ const makeCtx = (over = {}) => {
     resolveEditStateKey: (row, field) =>
       `id:${row && row.id}:${String(field)}`,
     emit: () => {},
+    // 与 index.vue 中 autoColumnWidth / columnMinWidth 的 prop 默认值保持一致
+    autoColumnWidth: true,
+    columnMinWidth: null,
     ...over,
   };
 };
@@ -42,10 +45,14 @@ describe("基础拷贝与公共列配置", () => {
   });
 
   it("普通数据列合并公共配置（列自身优先级更高）", () => {
-    const { result } = run([
-      { field: "a", title: "A" },
-      { field: "b", title: "B", showOverflow: false, minWidth: 200 },
-    ]);
+    // 关闭自动列宽，验证公共配置的默认 minWidth 合并逻辑
+    const { result } = run(
+      [
+        { field: "a", title: "A" },
+        { field: "b", title: "B", showOverflow: false, minWidth: 200 },
+      ],
+      { autoColumnWidth: false },
+    );
     expect(result[0]).toMatchObject({ showOverflow: "tooltip", minWidth: 120 });
     expect(result[1]).toMatchObject({ showOverflow: false, minWidth: 200 });
   });
@@ -58,6 +65,96 @@ describe("基础拷贝与公共列配置", () => {
     expect(result[0].minWidth).toBeUndefined();
     expect(result[0].showOverflow).toBeUndefined();
     expect(result[1].minWidth).toBeUndefined();
+  });
+});
+
+describe("列宽兜底：显式宽度 > columnMinWidth > 自动计算", () => {
+  it("默认按表头标题自动计算最小列宽，显式 width / minWidth 不干预", () => {
+    const { result } = run([
+      { field: "a", title: "姓名" },
+      { field: "b", title: "B", minWidth: 200 },
+      { field: "c", title: "C", width: 90 },
+    ]);
+    // 短标题达不到下限，按默认 minWidth 80
+    expect(result[0].minWidth).toBe(80);
+    expect(result[1].minWidth).toBe(200);
+    expect(result[2].width).toBe(90);
+    // 显式 width 的列不参与自动计算，保留公共配置合并结果
+    expect(result[2].minWidth).toBe(120);
+  });
+
+  it("长标题按文本宽度放大，且不超过默认 maxWidth", () => {
+    const { result } = run([{ field: "a", title: "这是一个很长的列标题" }]);
+    // 10 个中文 * 14px + 24px 内边距 = 164
+    expect(result[0].minWidth).toBe(164);
+    const { result: long } = run([
+      { field: "b", title: "超长标题".repeat(20) },
+    ]);
+    expect(long[0].minWidth).toBe(320);
+  });
+
+  it("排序 / 过滤 / 编辑图标计入宽度预算", () => {
+    const { result } = run([
+      {
+        field: "a",
+        title: "姓名",
+        sortable: true,
+        filterType: "FilterInput",
+        editRender: { name: "ElInput" },
+      },
+    ]);
+    // 标题 28 + 内边距 24 + 图标 3 * 22 = 118
+    expect(result[0].minWidth).toBe(118);
+  });
+
+  it("columnMinWidth 优先于自动计算，统一作用于未配置宽度的列", () => {
+    const { result } = run(
+      [
+        { field: "a", title: "姓名" },
+        { field: "b", title: "这是一个很长的列标题" },
+        { field: "c", title: "编码", minWidth: 300 },
+      ],
+      { columnMinWidth: 160 },
+    );
+    expect(result[0].minWidth).toBe(160);
+    expect(result[1].minWidth).toBe(160);
+    expect(result[2].minWidth).toBe(300);
+  });
+
+  it("autoColumnWidth=false 时回退到 defaultColumnConfig.minWidth", () => {
+    const { result } = run([{ field: "a", title: "姓名" }], {
+      autoColumnWidth: false,
+    });
+    expect(result[0].minWidth).toBe(120);
+  });
+
+  it("autoColumnWidth 支持对象微调 minWidth / maxWidth / padding", () => {
+    const { result } = run(
+      [{ field: "a", title: "姓名" }],
+      {
+        autoColumnWidth: { minWidth: 100, maxWidth: 100, padding: 0 },
+      },
+    );
+    expect(result[0].minWidth).toBe(100);
+  });
+
+  it("无标题列（完全自定义表头）不参与自动计算，保留公共配置结果", () => {
+    const { result } = run([
+      { field: "a", headerRender: () => h("span", null, "自定义") },
+    ]);
+    expect(result[0].minWidth).toBe(120);
+  });
+
+  it("特殊列（checkbox/seq）与分组列的子列", () => {
+    const { result } = run([
+      { type: "checkbox", width: 50 },
+      {
+        title: "基础信息",
+        children: [{ field: "a", title: "姓名" }],
+      },
+    ]);
+    expect(result[0].minWidth).toBeUndefined();
+    expect(result[1].children[0].minWidth).toBe(80);
   });
 });
 

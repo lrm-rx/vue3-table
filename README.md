@@ -128,7 +128,7 @@ const onRequestError = (err) => console.error(err);
 | `field` | string | 数据字段名 |
 | `title` | string | 列标题 |
 | `type` | `'seq' \| 'checkbox' \| 'radio' \| 'expand'` | 特殊列类型 |
-| `width` / `minWidth` | number | 列宽 |
+| `width` / `minWidth` | number | 列宽（显式配置后不再参与自动列宽计算，优先级最高） |
 | `fixed` | `'left' \| 'right'` | 固定列 |
 | `sortable` | boolean | 是否可排序 |
 | `align` / `headerAlign` | `'left' \| 'center' \| 'right'` | 对齐方式 |
@@ -153,6 +153,45 @@ const onRequestError = (err) => console.error(err);
 ```
 
 可通过 `:default-column-config` 覆盖或扩展。
+
+### 自动列宽（autoColumnWidth）
+
+列很多且未配置 `width` / `minWidth` 时，列宽会被挤压导致标题难以阅读。TablePro 默认开启自动列宽：
+按表头标题实测宽度 + 排序 / 过滤 / 编辑图标与内边距预算，计算每列的最小列宽（只影响未显式配置宽度的列）。
+
+优先级：**列 `width` / `minWidth` > `columnMinWidth` > 自动计算**。
+
+```html
+<!-- 默认开启：未配置宽度的列按表头自动计算，无需额外配置 -->
+<TablePro :columns="columns" :data="data" />
+
+<!-- 关闭自动计算：回退到 defaultColumnConfig.minWidth 等原有行为 -->
+<TablePro :columns="columns" :auto-column-width="false" />
+
+<!-- 表级统一最小列宽：未配置宽度的列统一 140，不再逐个自动计算 -->
+<TablePro :columns="columns" :column-min-width="140" />
+
+<!-- 微调自动计算参数 -->
+<TablePro
+  :columns="columns"
+  :auto-column-width="{ minWidth: 90, maxWidth: 360, padding: 28, fontSize: 14 }"
+/>
+```
+
+`autoColumnWidth` 传对象时可配置：
+
+| 参数 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `minWidth` | number | `80` | 自动计算结果下限 |
+| `maxWidth` | number | `320` | 自动计算结果上限（超长标题截断，悬停展示完整内容） |
+| `padding` | number | `24` | 单元格左右内边距 + 边框预算 |
+| `fontSize` | number | `14` | 表头字号（文本测量基准） |
+| `iconWidth` | number | `22` | 每个表头图标（排序 / 过滤 / 编辑）预留宽度 |
+| `fontFamily` | string | Element Plus 默认字体栈 | 文本测量字体 |
+
+> 自动列宽（默认开启）下，`defaultColumnConfig.minWidth` 不再作为兜底，避免固定值覆盖自动计算值；
+> 需要表级统一宽度时请使用 `columnMinWidth`。自动列宽仅测量表头标题，不采样数据内容，
+> 因此列宽不会随数据长短抖动；无 `title` 的自定义表头列沿用 `defaultColumnConfig.minWidth`。
 
 ---
 
@@ -914,6 +953,8 @@ const onSave = async () => {
 | `pagination` | Boolean | `true` | 是否显示分页 |
 | `pagerConfig` | Object | `{ currentPage: 1, pageSize: 10, total: 0 }` | 分页配置（v-model:pagerConfig） |
 | `defaultColumnConfig` | Object | `{ showOverflow: 'tooltip', minWidth: 120 }` | 公共列配置 |
+| `autoColumnWidth` | Boolean \| Object | `true` | 自动列宽：未配置 `width` / `minWidth` 的列按表头标题计算最小列宽；可传对象微调（见「自动列宽」） |
+| `columnMinWidth` | Number \| String | `null` | 表级统一最小列宽（未配置宽度的列统一使用），优先级高于自动计算；支持 `120` / `'120px'` / `'10%'` |
 | `editOptions` | Object | `{}` | 编辑控件选项数组 |
 | `cellEditProps` | Object | `{}` | 编辑控件公共 props |
 | `requestApi` | Function | `null` | 远程数据接口（传入即进入远程模式） |

@@ -22,6 +22,8 @@
  *       onAlwaysEditInput,     // (payload) => void 常驻编辑值变更（每次输入，仅更新本地值）
  *       onAlwaysEditCommit,    // (payload) => void 常驻编辑落盘（失焦/卸载时写回 row）
  *       emit,                  // 组件 emit（textarea-* 三按钮事件透传）
+ *       autoColumnWidth,       // true | 对象：未配置宽度的列按表头自动计算最小列宽
+ *       columnMinWidth,        // number | string：表级统一最小列宽（优先级高于自动计算）
  *     }),
  *   );
  */
@@ -49,6 +51,7 @@ import {
 import TextareaPopoverEdit from "../editors/TextareaPopoverEdit.vue";
 import { FILTER_DEFAULTS, isFilterActive } from "../filters/filter-config.js";
 import { cloneFilterData, buildFilterDataFromDefault } from "./filterState.js";
+import { normalizeAutoColumnWidthConfig, computeAutoColumnWidth } from "./columnWidth.js";
 
 // ========== Element Plus 组件映射（editRender.name -> 组件 + 选项包裹配置）==========
 // 模块作用域常量：每次构建复用时避免重建
@@ -940,6 +943,22 @@ const applyNoEllipsisClass = (col) => {
   col.className = col.className ? `${col.className} ${NO_ELLIPSIS_CLASS}` : NO_ELLIPSIS_CLASS
 }
 
+// 7) 列宽兜底：列自身 width/minWidth > columnMinWidth（tablePro 级）> 自动计算
+// 特殊列（checkbox/seq/radio/expand）与显式配置宽度的列完全不干预；
+// 自动列宽 / columnMinWidth 生效时覆盖公共配置里的默认 minWidth（如内置 120），
+// 否则固定值会把自动计算值吞掉 —— 需要表级统一宽度时请使用 columnMinWidth。
+const applyColumnWidth = (ctx, col, rawCol, isSpecialCol) => {
+  if (isSpecialCol) return
+  if (rawCol.width != null || rawCol.minWidth != null) return
+  if (ctx.columnMinWidth != null) {
+    col.minWidth = ctx.columnMinWidth
+    return
+  }
+  // 无标题（完全自定义表头）时无可测量文本，保留公共配置 / 列自身配置结果
+  if (!ctx.autoColumnWidth || col.title == null || col.title === '') return
+  col.minWidth = computeAutoColumnWidth(col, ctx.autoColumnWidth)
+}
+
 // 叶子列处理总入口：按步骤调用各辅助函数
 const transformLeafColumn = (ctx, rawCol) => {
   if (!rawCol || typeof rawCol !== 'object') return rawCol
@@ -967,6 +986,8 @@ const transformLeafColumn = (ctx, rawCol) => {
   applyDefaultFilterValue(ctx, col, field)
   // 6) 操作列：params.isAction === true 注入排除省略标记类
   applyNoEllipsisClass(col)
+  // 7) 列宽兜底：显式宽度 > columnMinWidth > 自动计算（按表头标题）
+  applyColumnWidth(ctx, col, rawCol, isSpecialCol)
 
   return col
 }
@@ -1017,6 +1038,9 @@ export const buildColumns = (config) => {
     onAlwaysEditCommit: cfg.onAlwaysEditCommit,
     registerAlwaysEditRawWatch: cfg.registerAlwaysEditRawWatch,
     emit: cfg.emit,
+    // 列宽兜底：未显式配置宽度的列按表头自动计算 / 使用表级统一最小列宽
+    autoColumnWidth: normalizeAutoColumnWidthConfig(cfg.autoColumnWidth),
+    columnMinWidth: cfg.columnMinWidth != null ? cfg.columnMinWidth : null,
   }
 
   return (cfg.columns || []).map((c) => transformColumn(ctx, c)).filter(Boolean)

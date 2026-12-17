@@ -242,6 +242,18 @@ const props = defineProps({
     default: () => ({ minWidth: 120 }),
   },
 
+  // ========== 列宽自动计算 ==========
+  // 列很多且未配置 width / minWidth 时，列宽会被挤压导致标题难以阅读。
+  // true（默认）：按表头标题实测宽度 + 排序/过滤/编辑图标与内边距预算，
+  //   为未显式配置宽度的列计算最小列宽；已配置 width / minWidth 的列完全不受影响。
+  // false：关闭自动计算，回退到 defaultColumnConfig.minWidth 等原有行为。
+  // 也可传对象微调：{ minWidth: 80, maxWidth: 320, padding: 24, fontSize: 14, iconWidth: 22 }
+  autoColumnWidth: { type: [Boolean, Object], default: true },
+  // tablePro 级统一最小列宽：未配置 width / minWidth 的列统一使用该值，
+  // 优先级高于自动计算（设置后这些列不再逐个自动计算）；支持数字或 '120px' / '10%'。
+  // 优先级：列自身 width / minWidth > columnMinWidth > 自动计算
+  columnMinWidth: { type: [Number, String], default: null },
+
   // ========== 表头标题过长换行（与 wrapText 命名/语义对齐）==========
   // 开启后所有列表头标题过长时换行完整显示；
   // 关闭（默认）单行截断显示省略号，并通过原生 title 属性悬停显示完整标题
@@ -1069,6 +1081,8 @@ const mergedColumns = computed(() =>
     onAlwaysEditCommit,
     registerAlwaysEditRawWatch,
     emit,
+    autoColumnWidth: props.autoColumnWidth,
+    columnMinWidth: props.columnMinWidth,
   }),
 );
 
