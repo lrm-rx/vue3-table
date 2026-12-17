@@ -56,6 +56,12 @@ const routes = [
         meta: { title: "列个性化接口落库", icon: "Grid" },
       },
       {
+        path: "table-auto-width",
+        name: "TableAutoWidth",
+        component: () => import("@/views/TableAutoWidthDemo.vue"),
+        meta: { title: "自动列宽专项测试", icon: "Grid" },
+      },
+      {
         path: "md",
         name: "MdEditor",
         component: () => import("@/views/MdEditorDemo.vue"),
