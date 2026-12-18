@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { ref, reactive, h } from "vue";
+import { ref, reactive, h, nextTick } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import * as ElementPlusIconsVue from "@element-plus/icons-vue";
@@ -2793,31 +2793,42 @@ describe("FormPro 配置式表单", () => {
     });
 
     it("compact：tooltip 自动隐藏后 is-error 校验状态保留（红色边框不变）", async () => {
-      const wrapper = mountFormPro({
-        modelValue: { name: "" },
-        compact: true,
-        errorTipDuration: 0.05, // 50ms，缩短真实定时等待
-        items: [{ prop: "name", label: "姓名", itemRender: { name: "ElInput" } }],
-      });
-      await flushPromises();
-      const fi = wrapper.vm.getFormItem("name");
-      // 模拟 EP onValidationFailed 真实时序：先置 error 态（is-error 类即时生效），再 emit validate
-      fi.validateState = "error";
-      fi.validateMessage = "姓名必填";
-      await flushPromises();
-      expect(wrapper.find(".el-form-item").classes()).toContain("is-error");
-      fail(wrapper, "name", "姓名必填");
-      await flushPromises();
-      expect(popperVisible()).toBe(true);
-      // 50ms 后自动隐藏
-      await new Promise((r) => setTimeout(r, 160));
-      await flushPromises();
-      expect(popperVisible()).toBe(false);
-      // 关键契约：隐藏仅收起气泡，校验状态不被清除 → 控件错误样式（红色边框）保持
-      expect(wrapper.find(".el-form-item").classes()).toContain("is-error");
-      expect(fi.validateState).toBe("error");
-      expect(fi.validateMessage).toBe("姓名必填");
-      wrapper.unmount();
+      // 假定时器：50ms 自动隐藏改为虚拟时间推进，避免并发满载时真实等待超过 50ms 导致假失败
+      vi.useFakeTimers();
+      try {
+        const wrapper = mountFormPro({
+          modelValue: { name: "" },
+          compact: true,
+          errorTipDuration: 0.05,
+          items: [{ prop: "name", label: "姓名", itemRender: { name: "ElInput" } }],
+        });
+        // 假定时器下 flushPromises 会被冻结，统一用「推进 0ms + nextTick」
+        // 冲刷渲染，并让 ElTooltip 的 showAfter / hideAfter=0 定时器执行
+        await vi.advanceTimersByTimeAsync(0);
+        await nextTick();
+        const fi = wrapper.vm.getFormItem("name");
+        // 模拟 EP onValidationFailed 真实时序：先置 error 态（is-error 类即时生效），再 emit validate
+        fi.validateState = "error";
+        fi.validateMessage = "姓名必填";
+        await nextTick();
+        expect(wrapper.find(".el-form-item").classes()).toContain("is-error");
+        fail(wrapper, "name", "姓名必填");
+        await vi.advanceTimersByTimeAsync(0);
+        await nextTick();
+        expect(popperVisible()).toBe(true);
+        // 虚拟时间推进 60ms 越过 50ms 自动隐藏
+        await vi.advanceTimersByTimeAsync(60);
+        await nextTick();
+        expect(popperVisible()).toBe(false);
+        // 关键契约：隐藏仅收起气泡，校验状态不被清除 → 控件错误样式（红色边框）保持
+        expect(wrapper.find(".el-form-item").classes()).toContain("is-error");
+        expect(fi.validateState).toBe("error");
+        expect(fi.validateMessage).toBe("姓名必填");
+        wrapper.unmount();
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
     });
 
     it("compact：errorTipDuration 默认 3 秒；重新触发校验失败会重置计时", async () => {
