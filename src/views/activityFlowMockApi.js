@@ -44,6 +44,7 @@ const createSnapshot = () => ({
           progress: 65,
           ownerName: "赵六",
           deadline: "2026-12-10",
+          bgColor: "#eef5ff",
         },
         {
           taskCode: "PLAN_SCHEDULE",

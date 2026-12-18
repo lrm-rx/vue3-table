@@ -29,10 +29,16 @@ const fillStyle = computed(() => ({
   transform: `scaleX(${state.value.ratio / 100})`,
 }));
 const isMuted = computed(() => Boolean(props.item.muted));
-const itemStyle = computed(() => ({
-  "--af-item-color": isMuted.value ? "var(--af-item-muted)" : state.value.color,
-  ...(isMuted.value && props.item.mutedColor ? { background: props.item.mutedColor } : {}),
-}));
+const itemStyle = computed(() => {
+  const { muted, mutedColor, backgroundColor } = props.item;
+  return {
+    "--af-item-color": isMuted.value ? "var(--af-item-muted)" : state.value.color,
+    // 自定义背景优先级最高：覆盖默认底色、muted 灰底与组件级 mutedColor
+    ...(backgroundColor
+      ? { background: backgroundColor }
+      : (muted && mutedColor ? { background: mutedColor } : {})),
+  };
+});
 const iconLabel = computed(() =>
   (icon.value?.ariaLabel || (typeof icon.value?.tooltip === "string" && icon.value.tooltip) || "查看说明"));
 

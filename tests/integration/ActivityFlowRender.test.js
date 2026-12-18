@@ -106,6 +106,36 @@ describe("ActivityFlow 展示配置", () => {
     expect(items[2].find(".af-item__fill").exists()).toBe(false);
   });
 
+  it("条目 backgroundColor 优先级最高，覆盖 muted 灰底与 mutedColor", async () => {
+    wrapper = mountActivityFlow({
+      mutedColor: "#d0d7e2",
+      groups: [
+        {
+          id: "g1",
+          title: "分组",
+          items: [
+            { id: "i1", label: "自定义背景", value: 20, backgroundColor: "rgb(248, 220, 220)" },
+            {
+              id: "i2",
+              label: "自定义覆盖灰底",
+              value: 20,
+              muted: true,
+              mutedColor: "rgb(240, 242, 245)",
+              backgroundColor: "rgb(220, 240, 220)",
+            },
+          ],
+        },
+      ],
+      links: [],
+    });
+    await flushPromises();
+
+    const items = wrapper.findAll(".af-item");
+    expect(items[0].attributes("style")).toContain("background: rgb(248, 220, 220)");
+    expect(items[1].attributes("style")).toContain("background: rgb(220, 240, 220)");
+    expect(items[1].attributes("style")).not.toContain("240, 242, 245");
+  });
+
   it("muted 条目在细进度条形态下同样不绘制进度线", async () => {
     wrapper = mountActivityFlow({
       variant: "bar",

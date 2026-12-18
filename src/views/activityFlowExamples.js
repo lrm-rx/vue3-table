@@ -237,4 +237,52 @@ export const layoutExamples = [
       { source: "ex5-b", target: "ex5-c" },
     ],
   },
+  {
+    id: "custom-bg",
+    title: "条目自定义背景",
+    description: "item.backgroundColor 优先级最高：覆盖默认底色、muted 灰底与 mutedColor，支持任意 CSS 背景值（含渐变）；大模块边框统一配色，不随激活态变化。",
+    groups: [
+      {
+        id: "ex6-start",
+        title: "默认底色",
+        items: [
+          { id: "ex6-s1", label: "默认白底", value: "completed" },
+          { id: "ex6-s2", label: "灰底（muted）", value: "unsubmitted", muted: true, mutedColor: "#d9e1ec" },
+        ],
+      },
+      {
+        id: "ex6-custom",
+        title: "自定义背景",
+        items: [
+          { id: "ex6-c1", label: "浅蓝底", value: 100, backgroundColor: "#e8f3ff" },
+          { id: "ex6-c2", label: "浅橙底", value: 45, backgroundColor: "#fdf0e6" },
+          {
+            id: "ex6-c3",
+            label: "渐变底",
+            value: "processing",
+            backgroundColor: "linear-gradient(90deg, #f0f9eb, #e1f3d8)",
+          },
+        ],
+      },
+      {
+        id: "ex6-cover",
+        title: "覆盖 muted",
+        items: [
+          {
+            id: "ex6-m1",
+            label: "自定义优先于灰底",
+            value: "unsubmitted",
+            muted: true,
+            mutedColor: "#d9e1ec",
+            backgroundColor: "#fde2e2",
+          },
+          { id: "ex6-m2", label: "仅 mutedColor", value: "unsubmitted", muted: true, mutedColor: "#d9e1ec" },
+        ],
+      },
+    ],
+    links: [
+      { source: "ex6-start", target: "ex6-custom" },
+      { source: "ex6-custom", target: "ex6-cover" },
+    ],
+  },
 ];

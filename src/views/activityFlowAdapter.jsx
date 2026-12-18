@@ -45,6 +45,8 @@ export const toFlowGroups = (snapshot) => (snapshot?.stages || []).map((stage) =
     muted: task.focus === false,
     raw: task,
     tooltip: renderTaskTip,
+    // 接口颜色字段直接驱动条目背景，优先级高于默认底色与 muted 灰底
+    ...(task.bgColor ? { backgroundColor: task.bgColor } : {}),
     ...(task.warn
       ? {
         icon: {

@@ -44,6 +44,14 @@ describe("ActivityFlowDemo 接口接入", () => {
     expect(wrapper.text()).toContain("已完成");
     expect(wrapper.find(".af-item.is-muted").exists()).toBe(true);
     expect(wrapper.find(".af-demo__log").text()).toContain("已加载模拟接口数据");
+
+    // 接口 bgColor 字段驱动条目自定义背景
+    const material = wrapper.findAll(".af-item").find((node) => node.text().includes("物料准备"));
+    expect(material.attributes("style")).toContain("background: rgb(238, 245, 255)");
+
+    // 静态示例包含自定义背景演示
+    expect(wrapper.text()).toContain("条目自定义背景");
+    expect(wrapper.find(".af-demo__example .af-item").exists()).toBe(true);
   });
 
   it("自动轮询更新、暂停后停止、刷新一次可手动触发", async () => {

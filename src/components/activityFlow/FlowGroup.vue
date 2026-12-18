@@ -107,12 +107,6 @@ const handleIconClick = (event) => ctx.handlers.iconClick(event, iconPayload.val
   border: 1px solid var(--af-group-border);
   border-radius: 6px;
   background: var(--af-group-bg);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-
-  &.is-active {
-    border-color: var(--el-color-primary);
-    box-shadow: 0 0 0 2px rgb(64 158 255 / 12%);
-  }
 }
 
 .af-group__header {

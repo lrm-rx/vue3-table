@@ -16,7 +16,7 @@ const createSnapshot = () => ({
       code: "PLAN",
       name: "策划准备",
       tasks: [
-        { taskCode: "PLAN_REVIEW", taskName: "方案评审", status: "DONE", progress: 100, ownerName: "李四" },
+        { taskCode: "PLAN_REVIEW", taskName: "方案评审", status: "DONE", progress: 100, ownerName: "李四", bgColor: "#eef5ff" },
         {
           taskCode: "PLAN_BUDGET",
           taskName: "预算申请",
@@ -63,14 +63,16 @@ describe("activityFlow 适配层", () => {
     const [review, budget, schedule] = group.items;
     expect(review).toMatchObject({ id: "PLAN_REVIEW", label: "方案评审" });
     expect(review.value).toEqual({ ratio: 100, label: "已完成", color: "#67c23a" });
-    expect(typeof review.tooltip).toBe("function");
+    expect(review.tooltip).toBeTypeOf("function");
     expect(review.icon).toBeUndefined();
+    expect(review.backgroundColor).toBe("#eef5ff");
 
     expect(budget.raw.ownerName).toBe("王五");
     expect(budget.icon).toMatchObject({ type: "dialog", title: "风险提醒" });
     expect(budget.icon.render).toBeTypeOf("function");
 
     expect(schedule.muted).toBe(true);
+    expect(schedule.backgroundColor).toBeUndefined();
   });
 
   it("toFlowLinks 与 collectTasks 按接口结构提取数据", () => {

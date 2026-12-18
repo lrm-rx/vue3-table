@@ -149,7 +149,7 @@ onBeforeUnmount(stopPolling);
               模拟接口返回 → 适配函数 → 轮询增量更新 · 进度 / 状态 / 图标说明 · 全直角连线 · 自适应
             </div>
             <div class="af-demo__subtitle">
-              下方示例依次覆盖：同列交错、跨层长边绕行、分支汇合、手动坐标、窄容器 wrap。
+              下方示例依次覆盖：同列交错、跨层长边绕行、分支汇合、手动坐标、窄容器 wrap、条目自定义背景。
             </div>
           </div>
           <div class="af-demo__controls">
@@ -168,7 +168,7 @@ onBeforeUnmount(stopPolling);
       </template>
 
       <el-alert
-        title="数据来自模拟接口，每 4s 轮询一次，仅用 setItemValue / patchItem 做增量更新，不重排布局；手动改值会在下次轮询被接口数据覆盖。悬停条目看接口字段（JSX tooltip），点击条目看 item-click 参数，muted 条目为灰色底。"
+        title="数据来自模拟接口，每 4s 轮询一次，仅用 setItemValue / patchItem 做增量更新，不重排布局；手动改值会在下次轮询被接口数据覆盖。悬停条目看接口字段（JSX tooltip），点击条目看 item-click 参数。条目 item.backgroundColor 可自定义背景且优先级最高（接口 bgColor 字段驱动），大模块边框统一配色，不随激活态变化。"
         type="info"
         :closable="false"
         show-icon
