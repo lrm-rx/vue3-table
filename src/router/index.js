@@ -44,6 +44,12 @@ const routes = [
         meta: { title: "表格临时行跨页保留", icon: "Grid" },
       },
       {
+        path: "table-selection-model",
+        name: "TableSelectionModel",
+        component: () => import("@/views/TableSelectionModelDemo.vue"),
+        meta: { title: "表格选中值 v-model", icon: "Grid" },
+      },
+      {
         path: "table-custom-sort",
         name: "TableCustomSort",
         component: () => import("@/views/TableCustomSortDemo.vue"),

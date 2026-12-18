@@ -90,6 +90,16 @@ const props = defineProps({
   radioConfig: { type: Object, default: () => ({}) },
   // 收集复选数据所使用的 key：未传时回退到 rowConfig.keyField（与 vxe-grid 行主键一致）
   selectionKey: { type: String, default: "" },
+  // ========== 单选 / 多选 v-model 取值格式 ==========
+  // 控制 v-model:selected-rows（多选）与 v-model:selected-row（单选）中值的格式：
+  //   row（默认）：行数据对象（多选为行对象数组，单选为单个行对象）
+  //   key：行唯一标识（多选为标识数组，单选为单个标识），键名取 selectionKey，
+  //        未传时回退 rowConfig.keyField（与 vxe-grid 行主键一致）
+  selectionValueMode: {
+    type: String,
+    default: "row",
+    validator: (v) => ["row", "key"].includes(v),
+  },
   sortConfig: {
     type: Object,
     default: () => ({ remote: true, multiple: false, trigger: "button" }),
@@ -320,6 +330,98 @@ const {
   // 通用
   clearSelection,
 } = useSelection(effectiveSelectionKey);
+
+// ========== 单选 / 多选 v-model 绑定 ==========
+// v-model:selected-rows —— 多选选中值；v-model:selected-row —— 单选选中值。
+// 取值格式由 selectionValueMode 统一控制（row 行数据 / key 唯一标识）。
+// 双向语义：用户勾选即时抛出；父级外部改写（首屏预置、重置、数据后到时恢复）回填表格选中态。
+const selectedRowsModel = defineModel("selectedRows", {
+  type: Array,
+  default: () => [],
+});
+const selectedRowModel = defineModel("selectedRow", { default: null });
+
+// 选中值 → 行主键：行对象按 effectiveSelectionKey 取键，key 模式（基础类型）原样返回
+const resolveSelectionKey = (value) =>
+  isPlainObject(value) ? value[effectiveSelectionKey.value] : value;
+
+// 行 → 绑定值：key 模式取唯一标识，row 模式取行对象本身
+const toSelectionValue = (row) => {
+  if (row === null || row === undefined) return null;
+  return props.selectionValueMode === "key" ? resolveSelectionKey(row) : row;
+};
+
+// 绑定值等价判定：行对象按键比对（父级克隆行对象后回写不会重复回填引发选中闪动）
+const isSameSelectionValue = (a, b) =>
+  a === b ||
+  (isPlainObject(a) &&
+    isPlainObject(b) &&
+    resolveSelectionKey(a) === resolveSelectionKey(b));
+
+// 绑定值数组等价判定（顺序敏感，与组件抛出的顺序保持一致）
+const isSameSelectionValues = (a, b) => {
+  if (!Array.isArray(a) || !Array.isArray(b)) return a === b;
+  return (
+    a.length === b.length &&
+    a.every((item, i) => isSameSelectionValue(item, b[i]))
+  );
+};
+
+// 最近一次由组件内部抛出的绑定值快照：父级 v-model 同值回写时跳过，避免重复回填
+let lastPushedSelectedRows = null;
+let lastPushedSelectedRow = null;
+
+// 多选：用户勾选 → 绑定值（row 模式为行数组，key 模式为标识数组）
+const syncSelectedRowsModel = (rows) => {
+  const next = (Array.isArray(rows) ? rows : []).map(toSelectionValue);
+  lastPushedSelectedRows = next;
+  selectedRowsModel.value = next;
+};
+
+// 单选：用户选中 → 绑定值
+const syncSelectedRowModel = (row) => {
+  const next = toSelectionValue(row || null);
+  lastPushedSelectedRow = next;
+  selectedRowModel.value = next;
+};
+
+// 事件参数归一化：vxe-grid 已把 records / reserves 解析为数组，原生 vxe 为取值函数
+const toRowList = (value) => {
+  const list = typeof value === "function" ? value() : value;
+  return Array.isArray(list) ? list : [];
+};
+
+// 合并当前页选中记录与跨页保留记录（checkboxConfig.reserve 下两者分离），按行主键去重
+const mergeReservedRows = (records, reserves) => {
+  const list = toRowList(records);
+  const extra = toRowList(reserves);
+  if (!extra.length) return list;
+  const seen = new Set();
+  const merged = [];
+  [...list, ...extra].forEach((row) => {
+    if (!row) return;
+    const key = resolveSelectionKey(row);
+    const id = key === undefined || key === null ? row : key;
+    if (seen.has(id)) return;
+    seen.add(id);
+    merged.push(row);
+  });
+  return merged;
+};
+
+// 清空选中并同步绑定值（已经为空时不重复 emit）
+const clearSelectionWithModel = () => {
+  // useSelection 只维护内部收集状态，不感知 vxe 选中行：需同步清空表格勾选 / 单选
+  // （否则绑定值归空后，同值快照去重会跳过回填，出现「模型已清空、复选框仍勾选」）
+  gridRef.value?.clearCheckboxRow?.();
+  gridRef.value?.clearRadioRow?.();
+  clearSelection();
+  if ((selectedRowsModel.value?.length || 0) > 0) syncSelectedRowsModel([]);
+  const rowValue = selectedRowModel.value;
+  if (rowValue !== null && rowValue !== undefined && rowValue !== "") {
+    syncSelectedRowModel(null);
+  }
+};
 
 // ========== 单元格编辑上下文 ==========
 // 给 mergedColumns 内部使用，同时 provide 供 inject 扩展
@@ -1257,6 +1359,116 @@ const renderData = computed(() => {
   return all.slice(start, start + size);
 });
 
+// ========== 绑定值 → 表格选中态（父级外部写入回填）==========
+// 选中回填的候选行集合：
+//   静态模式取本地全量（含其它页，配合 checkboxConfig.reserve 可跨页保留），
+//   远程模式仅当前已加载页；表格实例未就绪时回退渲染数据
+const getSelectionRows = () => {
+  if (!isRemoteMode.value) {
+    const all = localProcessedData.value;
+    if (all && all.length) return all;
+  }
+  const rows = gridRef.value?.getFullData?.();
+  return rows && rows.length ? rows : renderData.value || [];
+};
+
+// 表格当前选中记录（含 reserve 跨页保留行），用于同步 useSelection 内部状态
+const getCheckedRowsWithReserve = (grid) =>
+  mergeReservedRows(
+    grid?.getCheckboxRecords?.(),
+    grid?.getCheckboxReserveRecords?.(),
+  );
+
+// 行主键索引：一次 O(n) 建表，回填选中时按 key O(1) 命中，避免逐值遍历全表
+const buildLoadedRowKeyMap = (rows) => {
+  const map = new Map();
+  (rows || []).forEach((row) => {
+    const key = resolveSelectionKey(row);
+    if (key !== undefined && key !== null) map.set(key, row);
+  });
+  return map;
+};
+
+// 绑定值 → 当前页行（按 key 匹配 + 去重，保持绑定值顺序）
+const pickSelectedRows = (values, keyMap) => {
+  const seen = new Set();
+  const rows = [];
+  (Array.isArray(values) ? values : []).forEach((value) => {
+    const key = resolveSelectionKey(value);
+    if (key === undefined || key === null || seen.has(key)) return;
+    const row = keyMap.get(key);
+    if (!row) return;
+    seen.add(key);
+    rows.push(row);
+  });
+  return rows;
+};
+
+// 绑定值 → 多选选中态
+//   restore=true（数据装载后恢复）：仅按键补勾，不整体清空 —— 保留 checkboxConfig.reserve
+//     的跨页已选行；绑定值为空时直接跳过，不打断原有选中
+//   其余（父级外部改写）：以绑定值为准整体覆盖（含清空）
+// setCheckboxRow 不派发 checkbox-change，需主动同步 useSelection 内部状态
+const applySelectedRowsFromModel = (restore = false) => {
+  const values = Array.isArray(selectedRowsModel.value)
+    ? selectedRowsModel.value
+    : [];
+  if (restore && !values.length) return;
+  const grid = gridRef.value;
+  if (!grid) return;
+  const rows = pickSelectedRows(values, buildLoadedRowKeyMap(getSelectionRows()));
+  if (restore) {
+    if (rows.length) grid.setCheckboxRow?.(rows, true);
+    // 以 vxe 记录为准（reserve 时包含其它页保留行），避免内部收集状态与表格不一致
+    selectionChange(getCheckedRowsWithReserve(grid));
+  } else {
+    grid.clearCheckboxRow?.();
+    if (rows.length) grid.setCheckboxRow?.(rows, true);
+    selectionChange(rows);
+  }
+  // 表格选中态已与绑定值对齐，刷新同值快照：后续父级清空（[]）才能与当前值区分开
+  lastPushedSelectedRows = values;
+};
+
+// 绑定值 → 单选选中态
+const applySelectedRowFromModel = (restore = false) => {
+  const value = selectedRowModel.value;
+  const isEmpty = value === null || value === undefined || value === "";
+  const grid = gridRef.value;
+  if (!grid) return;
+  if (isEmpty) {
+    // 恢复场景（数据装载）不做清空，避免打断用户重载期间的操作
+    if (restore) return;
+    grid.clearRadioRow?.();
+    radioChange(null);
+    lastPushedSelectedRow = value;
+    return;
+  }
+  const key = resolveSelectionKey(value);
+  const row =
+    key === undefined || key === null
+      ? null
+      : buildLoadedRowKeyMap(getSelectionRows()).get(key) || null;
+  if (!row) {
+    // 恢复场景目标行可能不在当前页，保留现有选中不做清空
+    if (restore) return;
+    grid.clearRadioRow?.();
+    radioChange(null);
+    lastPushedSelectedRow = value;
+    return;
+  }
+  grid.setRadioRow?.(row);
+  radioChange(row);
+  // 刷新同值快照：初始预置 / 外部改写后，父级再把值清为 null 时不会被误判为同值而跳过
+  lastPushedSelectedRow = value;
+};
+
+// 绑定值 → 表格选中态（restore=true：数据装载 / 实例就绪后按非空绑定值恢复选中）
+const applySelectionFromModels = (restore = false) => {
+  applySelectedRowsFromModel(restore);
+  applySelectedRowFromModel(restore);
+};
+
 // 数据刷新时清空选中：vxe-grid reserve:false 会清除选中 UI，同步清空对外暴露的选中数据
 // 同时清除校验状态：vxe 的 validErrorMaps 按 rowid:colid 保存，远程重新请求/本地过滤排序/
 // 翻页导致数据替换后旧错误不会自动清除，会残留在已合法（甚至已不存在）的单元格上
@@ -1277,11 +1489,30 @@ watch(
       refreshBaseline();
       // 数据装载完成后恢复「当前页」的临时新增行（翻页/切页大小/刷新/过滤后不丢失）
       restoreTempRows();
+      // 按绑定值恢复选中（远程模式数据后到、跨页返回时也能正确回填）
+      applySelectionFromModels(true);
       recomputeChanged();
     });
   },
   { immediate: true },
 );
+
+// ========== 绑定值外部写入监听 ==========
+// 仅处理父级对绑定值的外部改写（用户勾选已在事件回调中即时抛出）：
+// 与最近一次抛出值相同（v-model 同值回写）时跳过，避免重复 clear + set 引起选中闪动与多余开销。
+watch(selectedRowsModel, (val) => {
+  if (isSameSelectionValues(val, lastPushedSelectedRows)) return;
+  applySelectedRowsFromModel();
+});
+watch(selectedRowModel, (val) => {
+  if (isSameSelectionValue(val, lastPushedSelectedRow)) return;
+  applySelectedRowFromModel();
+});
+// 表格实例就绪（列配置预取完成、骨架屏消失）后补一次按绑定值恢复选中。
+// nextTick 等 vxe 完成挂载期数据装载，否则回填时行尚未就绪
+watch(gridRef, () => nextTick(() => applySelectionFromModels(true)), {
+  flush: "post",
+});
 
 // 实际分页配置：远程用 useTable.pageable；静态+分页用 localPager（total 同步 data.length）；否则原样
 // 两种模式的 total 都叠加临时行净增量（insertAt/remove 的临时数据不入后端 total / props.data）
@@ -1919,17 +2150,24 @@ const onToolbarButtonClick = ({ code, button }) => {
   emit("toolbar-button-click", { code, button });
 };
 
-// ========== 单选/多选事件：收集选中数据 + 透传事件 ==========
+// ========== 单选/多选事件：收集选中数据 + 同步 v-model + 透传事件 ==========
+// records 为当前页选中记录；reserve 跨页保留行在 reserves 中，需合并为完整选中集合
 const onCheckboxChange = (e) => {
-  selectionChange(e?.records || []);
+  const records = mergeReservedRows(e?.records, e?.reserves);
+  selectionChange(records);
+  syncSelectedRowsModel(records);
   emit("checkbox-change", e);
 };
 const onCheckboxAll = (e) => {
-  selectionChange(e?.records || []);
+  const records = mergeReservedRows(e?.records, e?.reserves);
+  selectionChange(records);
+  syncSelectedRowsModel(records);
   emit("checkbox-all", e);
 };
 const onRadioChange = (e) => {
-  radioChange(e?.row || null);
+  const row = e?.row || null;
+  radioChange(row);
+  syncSelectedRowModel(row);
   emit("radio-change", e);
 };
 
@@ -2767,7 +3005,8 @@ defineExpose({
   selectedRow,
   selectedId,
   isRadioSelected,
-  clearSelection,
+  // 清空选中：同时清空 v-model:selected-rows / v-model:selected-row 绑定值
+  clearSelection: clearSelectionWithModel,
   scrollTo: (x, y) => gridRef.value?.scrollTo?.(x, y),
   scrollToRow: (row) => gridRef.value?.scrollToRow?.(row),
   scrollToColumn: (col) => gridRef.value?.scrollToColumn?.(col),
@@ -2880,7 +3119,7 @@ defineExpose({
               selectedRow,
               selectedId,
               isRadioSelected,
-              clearSelection,
+              clearSelection: clearSelectionWithModel,
             }"
           />
         </template>
