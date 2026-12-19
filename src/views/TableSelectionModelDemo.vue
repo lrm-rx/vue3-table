@@ -141,6 +141,24 @@ const clearVirtualRadioRow = () => {
   virtualRadioRow.value = null;
 };
 const scrollToVirtualRadioRow = (id) => scrollToRowIn(virtualRadioRowRef, id);
+
+// ========== 临时新增行（insertRow）+ 选中绑定 ==========
+const tempRowRows = ref(makeRows(3, "初始行"));
+const tempRowColumns = [
+  { type: "checkbox", width: 50 },
+  { type: "seq", width: 60, title: "序号" },
+  { field: "name", title: "姓名", minWidth: 160 },
+];
+const tempRowRef = ref();
+const tempRowIds = ref([]);
+let tempRowSeq = 0;
+const addTempRow = () => {
+  tempRowSeq += 1;
+  tempRowRef.value?.insertRow?.({ name: `临时行-${tempRowSeq}` });
+};
+const clearTempRowSelection = () => {
+  tempRowRef.value?.clearSelection?.();
+};
 </script>
 
 <template>
@@ -401,6 +419,38 @@ const scrollToVirtualRadioRow = (id) => scrollToRowIn(virtualRadioRowRef, id);
         <div class="demo-panel__item demo-panel__tip">
           两种形态共用同一套回填逻辑：key 模式按标识匹配，row 模式按行对象中的 keyField 匹配；
           未选中时两种形态的绑定值均为 null。
+        </div>
+      </div>
+    </el-card>
+
+    <!-- ========== 临时新增行（insertRow）+ 选中绑定 ========== -->
+    <el-card shadow="never" header="临时新增行（insertRow）+ 选中绑定（key 模式）">
+      <TablePro
+        ref="tempRowRef"
+        :columns="tempRowColumns"
+        :data="tempRowRows"
+        :pagination="false"
+        :row-config="{ keyField: 'id' }"
+        :show-toolbar="false"
+        :show-search="false"
+        :show-density="false"
+        :show-export="false"
+        selection-value-mode="key"
+        height="240px"
+        v-model:selected-rows="tempRowIds"
+      />
+      <div class="demo-panel">
+        <div class="demo-panel__item">
+          <span class="demo-panel__label">绑定值 tempRowIds：</span>
+          <code>{{ JSON.stringify(tempRowIds) }}</code>
+          <el-button size="small" type="primary" plain @click="addTempRow">
+            新增临时行
+          </el-button>
+          <el-button size="small" @click="clearTempRowSelection">清空选中</el-button>
+        </div>
+        <div class="demo-panel__item demo-panel__tip">
+          insertRow 新增的临时行缺主键时组件会自动补齐（配置 rowConfig.keyField 后补 row_xxx）；
+          勾选后绑定值即时包含该临时标识，父级回写同一标识、以及翻页 / 刷新重插临时行后均能恢复勾选。
         </div>
       </div>
     </el-card>

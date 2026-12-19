@@ -341,6 +341,10 @@ const selectedRowsModel = defineModel("selectedRows", {
 });
 const selectedRowModel = defineModel("selectedRow", { default: null });
 
+// 供插槽直接消费的绑定值（row 模式为行对象 / key 模式为唯一标识），保持与 v-model 同源
+const selectedRowsValue = computed(() => selectedRowsModel.value);
+const selectedRowValue = computed(() => selectedRowModel.value);
+
 // 选中值 → 行主键：行对象按 effectiveSelectionKey 取键，key 模式（基础类型）原样返回
 const resolveSelectionKey = (value) =>
   isPlainObject(value) ? value[effectiveSelectionKey.value] : value;
@@ -1360,16 +1364,32 @@ const renderData = computed(() => {
 });
 
 // ========== 绑定值 → 表格选中态（父级外部写入回填）==========
+// 多组行按主键合并去重：临时新增行只存在于表格实例内，不在本地全量数据中
+const mergeRowsByKey = (rowsList) => {
+  const seen = new Set();
+  const merged = [];
+  rowsList.forEach((rows) =>
+    (rows || []).forEach((row) => {
+      const key = resolveSelectionKey(row);
+      if (key !== undefined && key !== null) {
+        if (seen.has(key)) return;
+        seen.add(key);
+      }
+      merged.push(row);
+    }),
+  );
+  return merged;
+};
+
 // 选中回填的候选行集合：
-//   静态模式取本地全量（含其它页，配合 checkboxConfig.reserve 可跨页保留），
+//   静态模式取本地全量（含其它页，配合 checkboxConfig.reserve 可跨页保留）在前，
+//   再追加表格独有行（临时新增行只存在于表格实例内），按主键去重后同键以本地行为准；
 //   远程模式仅当前已加载页；表格实例未就绪时回退渲染数据
 const getSelectionRows = () => {
-  if (!isRemoteMode.value) {
-    const all = localProcessedData.value;
-    if (all && all.length) return all;
-  }
-  const rows = gridRef.value?.getFullData?.();
-  return rows && rows.length ? rows : renderData.value || [];
+  const gridRows = gridRef.value?.getFullData?.() || [];
+  const localRows = isRemoteMode.value ? [] : localProcessedData.value || [];
+  const rows = mergeRowsByKey([localRows, gridRows]);
+  return rows.length ? rows : renderData.value || [];
 };
 
 // 表格当前选中记录（含 reserve 跨页保留行），用于同步 useSelection 内部状态
@@ -3007,6 +3027,9 @@ defineExpose({
   isRadioSelected,
   // 清空选中：同时清空 v-model:selected-rows / v-model:selected-row 绑定值
   clearSelection: clearSelectionWithModel,
+  // ========== 单选/多选 v-model 绑定值（row 模式行对象 / key 模式唯一标识）==========
+  selectedRowsValue,
+  selectedRowValue,
   scrollTo: (x, y) => gridRef.value?.scrollTo?.(x, y),
   scrollToRow: (row) => gridRef.value?.scrollToRow?.(row),
   scrollToColumn: (col) => gridRef.value?.scrollToColumn?.(col),
@@ -3119,6 +3142,9 @@ defineExpose({
               selectedRow,
               selectedId,
               isRadioSelected,
+              // 单选/多选 v-model 绑定值（row 模式为行对象 / key 模式为唯一标识）
+              selectedRowsValue,
+              selectedRowValue,
               clearSelection: clearSelectionWithModel,
             }"
           />

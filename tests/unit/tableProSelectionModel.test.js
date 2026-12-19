@@ -10,6 +10,7 @@
  *   5. 外部清空 / 不存在的主键等边界。
  */
 import { describe, it, expect, beforeAll } from "vitest";
+import { h } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { VxeTable, VxeColumn, VxeColgroup, VxeGrid, VxeToolbar } from "vxe-table";
@@ -567,6 +568,117 @@ describe("tablePro v-model 选中值：虚拟滚动", () => {
     expect(radioId(wrapper)).toBe(null);
     expect(wrapper.emitted("update:selectedRows").at(-1)[0]).toEqual([]);
     expect(wrapper.emitted("update:selectedRow").at(-1)[0]).toBe(null);
+
+    wrapper.unmount();
+  });
+});
+
+describe("tablePro 选中值：临时新增行", () => {
+  it("key 模式：临时行勾选后绑定值含临时标识，外部回写与数据重载后仍保持选中", async () => {
+    const wrapper = await mountTable({
+      selectionValueMode: "key",
+      rowConfig: { keyField: "id" },
+    });
+    await wrapper.vm.insertRow({ name: "临时行" });
+    await settle();
+
+    await clickRowIcon(wrapper, 0); // insertRow 插入在顶部
+    const emitted = wrapper.emitted("update:selectedRows").at(-1)[0];
+    const tempId = emitted[0];
+    expect(typeof tempId).toBe("string");
+    expect(tempId.startsWith("row_")).toBe(true);
+    expect(checkboxIds(wrapper)).toEqual([tempId]);
+
+    // 父级清空后再回写同一临时标识：按标识恢复选中
+    await syncModel(wrapper, "selectedRows", []);
+    expect(checkboxIds(wrapper)).toEqual([]);
+    await syncModel(wrapper, "selectedRows", [tempId]);
+    expect(checkboxIds(wrapper)).toEqual([tempId]);
+
+    // 数据重载（临时行被重新插入）后仍按临时标识恢复
+    await wrapper.setProps({ data: makeRows(3) });
+    await settle();
+    expect(checkboxIds(wrapper)).toEqual([tempId]);
+
+    wrapper.unmount();
+  });
+
+  it("row 模式：临时行勾选后绑定值为行对象", async () => {
+    const wrapper = await mountTable({});
+    await wrapper.vm.insertRow({ id: 99, name: "临时行-R" });
+    await settle();
+
+    await clickRowIcon(wrapper, 0);
+    const emitted = wrapper.emitted("update:selectedRows").at(-1)[0];
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].id).toBe(99);
+    expect(emitted[0].name).toBe("临时行-R");
+
+    wrapper.unmount();
+  });
+});
+
+describe("tablePro 选中值：实例暴露", () => {
+  it("selectedRowsValue / selectedRowValue 与绑定值同步，key / row 模式取值一致", async () => {
+    const rows = makeRows(3);
+    const keyed = await mountTable({
+      selectionValueMode: "key",
+      selectedRows: [1],
+      selectedRow: 2,
+    });
+    expect(keyed.vm.selectedRowsValue).toEqual([1]);
+    expect(keyed.vm.selectedRowValue).toBe(2);
+
+    await syncModel(keyed, "selectedRows", [1, 3]);
+    await syncModel(keyed, "selectedRow", 3);
+    expect(keyed.vm.selectedRowsValue).toEqual([1, 3]);
+    expect(keyed.vm.selectedRowValue).toBe(3);
+    keyed.unmount();
+
+    // row 模式：暴露的即为行对象（表格内部行，按字段取值；与父级原始对象按主键对应）
+    const rowMode = await mountTable({
+      data: rows,
+      selectedRows: [rows[0]],
+      selectedRow: rows[1],
+    });
+    expect(rowMode.vm.selectedRowsValue.map((row) => row.id)).toEqual([1]);
+    expect(rowMode.vm.selectedRowsValue[0].name).toBe("name-1");
+    expect(rowMode.vm.selectedRowValue.id).toBe(2);
+    expect(rowMode.vm.selectedRowValue.name).toBe("name-2");
+    rowMode.unmount();
+  });
+});
+
+describe("tablePro 选中值：toolbarButtons 插槽透出", () => {
+  it("插槽可读取 selectedRowsValue / selectedRowValue，并随绑定值更新", async () => {
+    const wrapper = mount(TablePro, {
+      props: {
+        columns: COLUMNS,
+        data: makeRows(3),
+        pagination: false,
+        showToolbar: true,
+        selectionValueMode: "key",
+        selectedRows: [1],
+        selectedRow: 2,
+      },
+      slots: {
+        toolbarButtons: (scope) =>
+          h(
+            "span",
+            { class: "slot-probe" },
+            `${JSON.stringify(scope.selectedRowsValue)}|${scope.selectedRowValue}`,
+          ),
+      },
+      global: { plugins: PLUGINS },
+    });
+    await flushPromises();
+
+    expect(wrapper.find(".slot-probe").text()).toBe("[1]|2");
+
+    // 父级改写绑定值后，插槽内取值同步刷新
+    await wrapper.setProps({ selectedRows: [1, 2] });
+    await flushPromises();
+    expect(wrapper.find(".slot-probe").text()).toBe("[1,2]|2");
 
     wrapper.unmount();
   });
