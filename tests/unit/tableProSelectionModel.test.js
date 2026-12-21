@@ -683,3 +683,79 @@ describe("tablePro 选中值：toolbarButtons 插槽透出", () => {
     wrapper.unmount();
   });
 });
+
+describe("tablePro 选中值：多页签（同一实例切换参数）", () => {
+  it("每页签独立绑定值：切页签互不污染，切回自动恢复", async () => {
+    const rowsB = Array.from({ length: 3 }, (_, i) => ({
+      id: 101 + i,
+      name: `B-${101 + i}`,
+    }));
+    const rowsByTab = { A: makeRows(3), B: rowsB };
+    const selections = { A: [], B: [] };
+    const wrapper = await mountTable({
+      selectionValueMode: "key",
+      data: rowsByTab.A,
+      selectedRows: selections.A,
+    });
+
+    await clickRowIcon(wrapper, 0);
+    await clickRowIcon(wrapper, 1);
+    selections.A = wrapper.emitted("update:selectedRows").at(-1)[0];
+    expect(selections.A).toEqual([1, 2]);
+    await syncModel(wrapper, "selectedRows", selections.A);
+
+    // 切到 B：实例不变，仅切换 data 与绑定值
+    await syncModel(wrapper, "data", rowsByTab.B);
+    await syncModel(wrapper, "selectedRows", selections.B);
+    await settle();
+    expect(checkboxIds(wrapper)).toEqual([]);
+    expect(checkedDomRowIds(wrapper)).toEqual([]);
+    const emitsBefore = wrapper.emitted("update:selectedRows").length;
+
+    // 在 B 勾选：只抛出 B 的标识
+    await clickRowIcon(wrapper, 0);
+    selections.B = wrapper.emitted("update:selectedRows").at(-1)[0];
+    expect(selections.B).toEqual([101]);
+    expect(wrapper.emitted("update:selectedRows").length).toBe(emitsBefore + 1);
+
+    // 切回 A：按 A 的绑定值自动恢复
+    await syncModel(wrapper, "data", rowsByTab.A);
+    await syncModel(wrapper, "selectedRows", selections.A);
+    await settle();
+    expect(checkboxIds(wrapper)).toEqual([1, 2]);
+    expect(checkedDomRowIds(wrapper)).toEqual([1, 2]);
+
+    // 仅收集非空页签：{ A: [1,2], B: [101] }
+    expect(
+      Object.fromEntries(
+        Object.entries(selections).filter(([, value]) => value.length),
+      ),
+    ).toEqual({ A: [1, 2], B: [101] });
+
+    wrapper.unmount();
+  });
+
+  it("共用同一绑定值时新页签会按同主键回填（因此切页签必须切换绑定值）", async () => {
+    const rowsByTab = { A: makeRows(3), B: makeRows(3) }; // 两页签主键相同
+    const wrapper = await mountTable({
+      selectionValueMode: "key",
+      data: rowsByTab.A,
+      selectedRows: [],
+    });
+
+    await clickRowIcon(wrapper, 0);
+    await clickRowIcon(wrapper, 1);
+    await syncModel(wrapper, "selectedRows", [1, 2]);
+
+    // 只换数据、不换绑定值：B 会按 [1,2] 回填同主键行
+    await syncModel(wrapper, "data", rowsByTab.B);
+    await settle();
+    expect(checkedDomRowIds(wrapper)).toEqual([1, 2]);
+
+    // 在 B 继续勾选会把上一个页签的选中一起抛出（受控语义，非组件串数据）
+    await clickRowIcon(wrapper, 2);
+    expect(wrapper.emitted("update:selectedRows").at(-1)[0]).toEqual([1, 2, 3]);
+
+    wrapper.unmount();
+  });
+});

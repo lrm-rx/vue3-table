@@ -50,6 +50,12 @@ const routes = [
         meta: { title: "表格选中值 v-model", icon: "Grid" },
       },
       {
+        path: "table-multi-tab-selection",
+        name: "TableMultiTabSelection",
+        component: () => import("@/views/TableMultiTabSelectionDemo.vue"),
+        meta: { title: "表格多页签选中收集", icon: "Grid" },
+      },
+      {
         path: "table-custom-sort",
         name: "TableCustomSort",
         component: () => import("@/views/TableCustomSortDemo.vue"),
