@@ -24,6 +24,7 @@ import {
   VxeIcon,
 } from "vxe-pc-ui";
 import TablePro from "@/components/tablePro/index.vue";
+import TableProTabPanel from "@/views/components/TableProTabPanel.vue";
 import Pagination from "@/components/tablePro/pagination/Pagination.vue";
 
 beforeAll(() => {
@@ -755,6 +756,38 @@ describe("tablePro 选中值：多页签（同一实例切换参数）", () => {
     // 在 B 继续勾选会把上一个页签的选中一起抛出（受控语义，非组件串数据）
     await clickRowIcon(wrapper, 2);
     expect(wrapper.emitted("update:selectedRows").at(-1)[0]).toEqual([1, 2, 3]);
+
+    wrapper.unmount();
+  });
+});
+
+describe("tablePro 选中值：子组件封装透传", () => {
+  it("props 下发选中值、勾选上抛事件、ref 暴露 clearSelection", async () => {
+    const wrapper = mount(TableProTabPanel, {
+      props: {
+        columns: COLUMNS,
+        data: makeRows(3),
+        selectedRows: [1],
+      },
+      global: { plugins: PLUGINS },
+    });
+    await settle();
+    expect(checkedDomRowIds(wrapper)).toEqual([1]);
+
+    // 子组件内勾选：事件原样上抛
+    await clickRowIcon(wrapper, 2);
+    expect(wrapper.emitted("update:selectedRows").at(-1)[0]).toEqual([1, 3]);
+
+    // 父组件改写 props：子表格同步
+    await wrapper.setProps({ selectedRows: [2, 3] });
+    await settle();
+    expect(checkedDomRowIds(wrapper)).toEqual([2, 3]);
+
+    // 父组件通过 ref 调子组件暴露方法：清空选中并上抛
+    wrapper.vm.clearSelection();
+    await settle();
+    expect(checkedDomRowIds(wrapper)).toEqual([]);
+    expect(wrapper.emitted("update:selectedRows").at(-1)[0]).toEqual([]);
 
     wrapper.unmount();
   });
