@@ -273,6 +273,50 @@ describe("ActivityFlow icon 交互", () => {
     expect(wrapper.emitted("update:activeId")?.[0]).toEqual(["i1"]);
   });
 
+  it("组件级 clickable=false 时条目不派发点击且不可聚焦", async () => {
+    wrapper = mountActivityFlow({ clickable: false });
+    await flushPromises();
+
+    const item = wrapper.findAll(".af-item")[0];
+    expect(item.classes()).toContain("is-static");
+    expect(item.attributes("role")).toBeUndefined();
+    expect(item.attributes("tabindex")).toBeUndefined();
+    expect(item.attributes("aria-pressed")).toBeUndefined();
+
+    await item.trigger("click");
+    await item.trigger("keydown", { key: "Enter" });
+    expect(wrapper.emitted("item-click")).toBeUndefined();
+    expect(wrapper.emitted("update:activeId")).toBeUndefined();
+  });
+
+  it("条目级 clickable 优先于组件级配置", async () => {
+    wrapper = mountActivityFlow({
+      clickable: false,
+      groups: [
+        {
+          id: "g1",
+          title: "分组",
+          items: [
+            { id: "i1", label: "静态条目", value: 10 },
+            { id: "i2", label: "可点条目", value: 10, clickable: true },
+          ],
+        },
+      ],
+      links: [],
+    });
+    await flushPromises();
+
+    const [staticItem, clickItem] = wrapper.findAll(".af-item");
+    expect(staticItem.classes()).toContain("is-static");
+    expect(clickItem.classes()).not.toContain("is-static");
+    expect(clickItem.attributes("role")).toBe("button");
+    expect(clickItem.attributes("tabindex")).toBe("0");
+
+    await clickItem.trigger("click");
+    expect(wrapper.emitted("item-click")).toHaveLength(1);
+    expect(wrapper.emitted("update:activeId")?.[0]).toEqual(["i2"]);
+  });
+
   it("分组右上角图标点击抛 icon-click 且不触发条目点击", async () => {
     wrapper = mountActivityFlow({
       groups: [

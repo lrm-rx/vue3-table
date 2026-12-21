@@ -42,6 +42,7 @@ const props = defineProps({
     validator: (value) => ["fill", "bar"].includes(value),
   },
   showValue: { type: Boolean, default: false },
+  clickable: { type: Boolean, default: true },
   mutedColor: { type: String, default: "" },
   statusMap: { type: Object, default: () => ({}) },
   activeId: { type: [String, Number], default: null },

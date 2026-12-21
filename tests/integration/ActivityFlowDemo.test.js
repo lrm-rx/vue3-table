@@ -52,6 +52,11 @@ describe("ActivityFlowDemo 接口接入", () => {
     // 静态示例包含自定义背景演示
     expect(wrapper.text()).toContain("条目自定义背景");
     expect(wrapper.find(".af-demo__example .af-item").exists()).toBe(true);
+
+    // 静态示例包含 style / className 演示
+    expect(wrapper.text()).toContain("自定义样式（style / className）");
+    expect(wrapper.find(".af-group.af-demo-group-strong").exists()).toBe(true);
+    expect(wrapper.find(".af-item.af-demo-item-tag").exists()).toBe(true);
   });
 
   it("自动轮询更新、暂停后停止、刷新一次可手动触发", async () => {

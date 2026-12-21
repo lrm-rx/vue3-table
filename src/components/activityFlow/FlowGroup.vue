@@ -41,9 +41,8 @@ const handleIconClick = (event) => ctx.handlers.iconClick(event, iconPayload.val
 
 <template>
   <div
-    class="af-group"
-    :class="{ 'is-active': isActive }"
-    :style="nodeStyle"
+    :class="['af-group', group.className, { 'is-active': isActive }]"
+    :style="[nodeStyle, group.style]"
     :data-group-id="group.id"
     @click="handleGroupClick"
   >

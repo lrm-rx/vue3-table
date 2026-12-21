@@ -136,6 +136,42 @@ describe("ActivityFlow 展示配置", () => {
     expect(items[1].attributes("style")).not.toContain("240, 242, 245");
   });
 
+  it("分组与条目支持 className 与自定义 style", async () => {
+    wrapper = mountActivityFlow({
+      groups: [
+        {
+          id: "g1",
+          title: "分组",
+          className: "my-group",
+          style: { borderColor: "rgb(1, 2, 3)" },
+          items: [
+            {
+              id: "i1",
+              label: "条目",
+              value: 30,
+              className: "my-item",
+              backgroundColor: "#ffffff",
+              style: { background: "rgb(9, 9, 9)" },
+            },
+          ],
+        },
+      ],
+      links: [],
+    });
+    await flushPromises();
+
+    const group = wrapper.find(".af-group");
+    expect(group.classes()).toContain("my-group");
+    expect(group.attributes("style")).toContain("border-color: rgb(1, 2, 3)");
+    // 布局定位内联样式仍然保留
+    expect(group.attributes("style")).toContain("translate");
+
+    const item = wrapper.find(".af-item");
+    expect(item.classes()).toContain("my-item");
+    // item.style 最后合并，优先级高于 backgroundColor
+    expect(item.attributes("style")).toContain("background: rgb(9, 9, 9)");
+  });
+
   it("muted 条目在细进度条形态下同样不绘制进度线", async () => {
     wrapper = mountActivityFlow({
       variant: "bar",

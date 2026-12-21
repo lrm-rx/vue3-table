@@ -149,7 +149,7 @@ onBeforeUnmount(stopPolling);
               模拟接口返回 → 适配函数 → 轮询增量更新 · 进度 / 状态 / 图标说明 · 全直角连线 · 自适应
             </div>
             <div class="af-demo__subtitle">
-              下方示例依次覆盖：同列交错、跨层长边绕行、分支汇合、手动坐标、窄容器 wrap、条目自定义背景。
+              下方示例依次覆盖：同列交错、跨层长边绕行、分支汇合、手动坐标、窄容器 wrap、条目自定义背景、自定义样式（style / className）。
             </div>
           </div>
           <div class="af-demo__controls">
@@ -350,5 +350,20 @@ onBeforeUnmount(stopPolling);
 
 .af-demo__legend-tip {
   color: #a8abb2;
+}
+</style>
+
+<style lang="scss">
+// 自定义 className 示例：类名由演示页提供，需作用于组件内部元素，故使用非 scoped 样式
+.af-demo-group-strong {
+  border-color: #b3d8ff !important;
+  background: #f5f9ff !important;
+  box-shadow: 0 2px 8px rgb(64 158 255 / 12%);
+}
+
+.af-demo-item-tag {
+  border-style: dashed !important;
+  background: #ecf5ff !important;
+  font-weight: 600;
 }
 </style>

@@ -285,4 +285,41 @@ export const layoutExamples = [
       { source: "ex6-custom", target: "ex6-cover" },
     ],
   },
+  {
+    id: "custom-style",
+    title: "自定义样式（style / className）",
+    description: "外矩形（group）与内矩形（item）均支持 className 与 style：className 挂载自定义类名（类名样式由演示页提供），style 最后合并且优先级最高，可覆盖边框、背景等内联样式。",
+    groups: [
+      {
+        id: "ex7-a",
+        title: "分组 className",
+        className: "af-demo-group-strong",
+        items: [
+          { id: "ex7-a1", label: "分组挂类名", value: "completed" },
+          { id: "ex7-a2", label: "条目挂类名", value: 60, className: "af-demo-item-tag" },
+        ],
+      },
+      {
+        id: "ex7-b",
+        title: "条目 style",
+        style: { borderColor: "#b3d8ff", background: "#f5f9ff" },
+        items: [
+          {
+            id: "ex7-b1",
+            label: "内联样式条目",
+            value: 45,
+            style: { background: "#fdf6ec", borderColor: "#e6a23c", borderStyle: "dashed" },
+          },
+          {
+            id: "ex7-b2",
+            label: "style 覆盖 backgroundColor",
+            value: 80,
+            backgroundColor: "#e8f3ff",
+            style: { background: "#f0f9eb" },
+          },
+        ],
+      },
+    ],
+    links: [{ source: "ex7-a", target: "ex7-b" }],
+  },
 ];
