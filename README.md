@@ -137,12 +137,77 @@ const onRequestError = (err) => console.error(err);
 | **`defParamKey`** | string | **TablePro 扩展**：自定义该列过滤参数的 key 名（默认为 `field`） |
 | **`render`** | `(params, h) => VNode` \| `string` | **TablePro 扩展**：只读单元格 JSX 渲染，或字符串引用外部具名插槽 |
 | **`headerRender`** | `(params, h) => VNode` \| `string` | **TablePro 扩展**：表头 JSX 渲染，或字符串引用外部具名插槽 |
+| **`headerPrefix` / `headerSuffix`** | `string` \| `object` | **TablePro 扩展**：表头标题前后缀图标（图标类名或 `{ icon, iconStatus, content }`），映射到 vxe 原生 `titlePrefix` / `titleSuffix` |
+| **`headerPrefixTip` / `headerSuffixTip`** | `string` \| `() => string` \| `Ref<string>` | **TablePro 扩展**：前后缀图标的悬停提示；仅配置提示时使用默认问号图标（QuestionFilled 语义）；函数 / ref 形式在悬停时取值，适合提示来自状态管理或接口 |
 | **`editRender`** | `object` \| `function` \| `string` | **TablePro 扩展**：可编辑单元格配置（详见下文） |
 | **`alwaysEdit`** | boolean | **TablePro 扩展**：常驻编辑器开关（配合 `editRender`），为 `true` 时该列始终显示输入类组件（详见下文） |
 | **`params.isAction`** | `true` | **TablePro 扩展**：标记为操作列，该列排除「插槽/JSX 内容超宽省略」裁剪，按钮等操作内容完整显示 |
 | `filterRender` | object | vxe 原生过滤渲染器配置（一般由 `filterType` 自动注入，需自定义时手写） |
 | `filters` | array | vxe 原生过滤配置（一般由 `filterType` 自动注入） |
 | `slots` | object | vxe 原生列 slots（`default` / `header` / `edit`） |
+
+### 表头前后缀图标与提示（headerPrefix / headerSuffix）
+
+对齐 formPro 的 `titlePrefix` / `titleSuffix` 用法，声明式配置表头标题两侧的图标与悬停提示：
+
+```js
+const columns = [
+  // 仅提示：使用默认问号图标（QuestionFilled 语义）
+  { field: "name", title: "姓名", headerPrefixTip: "请输入真实姓名" },
+  // 自定义图标 + 提示
+  {
+    field: "account",
+    title: "登录账号",
+    headerPrefix: "vxe-icon-info-circle-fill",
+    headerPrefixTip: "登录账号全局唯一",
+  },
+  // 后缀图标 + 提示（图标对象可带 iconStatus 主题色）
+  {
+    field: "email",
+    title: "电子邮箱地址",
+    headerSuffix: { icon: "vxe-icon-warning-triangle-fill", iconStatus: "warning" },
+    headerSuffixTip: "邮箱用于接收通知，请谨慎修改",
+  },
+  // 分组表头父列同样支持
+  {
+    title: "基本信息",
+    headerPrefixTip: "分组说明",
+    children: [
+      { field: "department", title: "所属部门" },
+      { field: "role", title: "角色" },
+    ],
+  },
+];
+```
+
+- 实现上映射到 vxe 原生 `titlePrefix` / `titleSuffix`，tooltip 由 vxe 表头提示机制处理，不额外创建组件实例；
+- 前后缀图标计入自动列宽预算（每个按 `iconWidth` 预留），不会挤压标题；
+- 使用 `headerRender` 自定义表头的列仍按原规则跳过自动列宽。
+
+### 动态提示（来自状态管理 / 接口）
+
+提示文案常常不在列配置里写死，而是来自 Pinia / Vuex 或接口返回。`headerPrefixTip` / `headerSuffixTip`
+支持函数与 `ref` / `computed`：内部把 `content` 定义为 getter，vxe 在**悬停瞬间**才读取，因此数据更新后
+再次悬停即为最新文案，**不需要重建列**（列对象上的 `icon` / `iconStatus` 保持静态）。
+
+```js
+const headerTipState = reactive({ name: "请输入真实姓名" });
+const remoteAccountTip = ref("");            // 接口返回后赋值即可
+
+const columns = [
+  { field: "name", title: "姓名", headerPrefixTip: () => headerTipState.name },
+  { field: "account", title: "登录账号", headerPrefixTip: remoteAccountTip },
+];
+
+// 接口拉取完成后直接赋值，无需改动 columns
+const loadTip = async () => {
+  remoteAccountTip.value = await fetchAccountTip(); // 返回提示字符串
+};
+```
+
+- 接口返回前可返回占位文案（如 `"加载中…"`），返回后再次悬停自动展示最新内容；
+- 列配置保持静态数组即可，不会因为提示变化触发列重建（列多时避免额外开销）；
+- 若提示整体依赖接口首屏数据且希望「数据到位后再渲染」，用 `computed` 生成 columns 同样可行。
 
 ### 公共列配置（defaultColumnConfig）
 
@@ -187,7 +252,7 @@ const onRequestError = (err) => console.error(err);
 | `padding` | number | `12` | 单元格左右内边距 + 边框预算（vxe small 尺寸左右各 6px） |
 | `fontSize` | number | `12` | 表头字号（TablePro 默认 size=small，表格字号 12px） |
 | `fontWeight` | number | `700` | 表头字重（与 vxe 表头默认一致，保证测量准确） |
-| `iconWidth` | number | `18` | 每个普通表头图标（排序 / 过滤 / 编辑）预留宽度 |
+| `iconWidth` | number | `18` | 每个普通表头图标（排序 / 过滤 / 编辑 / 前后缀图标）预留宽度 |
 | `requiredIconWidth` | number | `10` | 必填星号预留宽度（列配置 `rules` 或表格 `editRules` 命中 required 时计入） |
 | `resizableMinWidth` | number | `40` | 自动列宽列的拖拽下限，允许用户继续调小 |
 | `fontFamily` | string | Element Plus 默认字体栈 | 文本测量字体 |
@@ -875,6 +940,7 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 | `flushAlwaysEdit()` | 强制写回常驻编辑器尚未落盘的输入 |
 | `cellChanged` | 只读变更状态，等价于 `v-model:cellChanged` |
 | `reloadCustomStore()` | 配合 `customLoadMethod` / `customStoreMode`：重新预取列配置并套用（切换用户 / 恢复默认后调用） |
+| `updateColumnConfig(patch)` | 运行时修改列配置：支持单个补丁或批量数组，按 `field` / `path` / `title` 定位，递归命中分组子列（详见下文） |
 | `customStoreReady` | 只读状态：列配置是否已就绪（`false` 时表格尚未挂载、显示骨架屏） |
 | `getCheckboxRecords()` | 多选选中行 |
 | `getRadioRecord()` | 单选选中行 |
@@ -890,6 +956,44 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 | `currentPager` | 当前分页配置（computed） |
 | `getTableList()` / `search()` / `reset()` | 远程模式数据请求（useTable） |
 | `tableData` / `pageable` / `searchParam` | 远程模式响应式状态 |
+
+### 运行时修改列配置（updateColumnConfig）
+
+无需改动父级 `columns`，可直接通过实例方法修改已渲染的列配置，支持单个 / 批量，并能按 `path` 深入分组子列：
+
+```js
+// 单个：按 field 修改
+tableProRef.value.updateColumnConfig({
+  field: "name",
+  title: "姓名（必填）",
+  width: 140,
+  headerPrefixTip: "来自实例方法的提示",
+});
+
+// 批量：数组按顺序叠加，同一列后者覆盖前者
+tableProRef.value.updateColumnConfig([
+  { field: "remark", title: "备注（批量）", width: 220 },
+  { field: "name", width: 120 },
+]);
+
+// 深层：path 用从根到目标列的 title / field 序列定位分组子列
+tableProRef.value.updateColumnConfig({
+  path: ["基本信息", "角色"],
+  width: 130,
+  headerSuffixTip: "path 定位分组子列",
+});
+
+// 分组父列：既无 path 也无 field 时按 title 定位
+tableProRef.value.updateColumnConfig({ title: "基本信息", headerPrefixTip: "分组说明" });
+
+// 删除某项配置：值传 undefined
+tableProRef.value.updateColumnConfig({ field: "name", headerPrefixTip: undefined });
+```
+
+- 返回本次应用的补丁条数（无效补丁不计入）；补丁与 `props.columns` 一起参与列构建，列重载后即时生效；
+- 普通对象**深合并**（`params` / `slots` / `headerPrefix` 等只覆盖声明的键），数组与函数整体替换；
+- 不修改父级 `columns` 与原始列对象：只在命中分支上拷贝，未命中列引用不变；
+- 补丁按调用顺序累积，同一列多次修改以后一次为准；父级 `columns` 更新后补丁仍叠加在其上。
 
 ### 临时新增行与静态分页保存
 

@@ -27,7 +27,7 @@
  *     }),
  *   );
  */
-import { h, markRaw, cloneVNode, isVNode, Fragment } from "vue";
+import { h, markRaw, cloneVNode, isVNode, isRef, Fragment } from "vue";
 // Element Plus 编辑组件（列编辑 slots.edit 使用）
 import {
   ElInput,
@@ -378,6 +378,55 @@ const applyHeaderRender = (ctx, col, field) => {
       col.slots.header = slotName
     }
   }
+}
+
+// ---------- 表头前后缀图标 / 提示（对齐 formPro 的 titlePrefix / titleSuffix 用法）----------
+// 映射到 vxe 原生 column.titlePrefix / titleSuffix：{ content, icon, iconStatus }
+//   · icon 支持图标类名或 { icon, iconStatus } 对象；
+//   · 仅配置提示未配置图标时使用 vxe 默认图标（question-circle-fill，即 QuestionFilled 语义）；
+//   · content 有值时 vxe 在悬停图标时展示 tooltip，无需额外组件实例。
+//   · 提示支持函数 / ref（提示来自 store 或接口）：此时 content 以 getter 定义，
+//     vxe 在悬停瞬间才读取 content，数据更新后无需重建列（接口未就绪时可返回占位文案）。
+const resolveHeaderTipGetter = (tip) => {
+  if (typeof tip === 'function') return () => tip()
+  if (isRef(tip)) return () => tip.value
+  return null
+}
+
+const normalizeHeaderTitleIcon = (icon, tip) => {
+  if (icon == null && tip == null) return null
+  const base = icon && typeof icon === 'object' ? { ...icon } : icon ? { icon } : {}
+  if (base.content == null) {
+    const tipGetter = resolveHeaderTipGetter(tip)
+    if (tipGetter) {
+      Object.defineProperty(base, 'content', {
+        get: tipGetter,
+        enumerable: true,
+        configurable: true,
+      })
+    } else if (tip != null) {
+      base.content = tip
+    }
+  }
+  return base
+}
+
+// 合并图标配置时按属性描述符拷贝，避免展开把 content 的 getter 求值成静态快照
+const mergeHeaderTitleIcon = (origin, next) => {
+  if (!origin) return next
+  const merged = { ...origin }
+  Object.keys(next).forEach((key) => {
+    const desc = Object.getOwnPropertyDescriptor(next, key)
+    if (desc) Object.defineProperty(merged, key, desc)
+  })
+  return merged
+}
+
+const applyHeaderTitleDecorations = (col, rawCol) => {
+  const prefix = normalizeHeaderTitleIcon(rawCol.headerPrefix, rawCol.headerPrefixTip)
+  const suffix = normalizeHeaderTitleIcon(rawCol.headerSuffix, rawCol.headerSuffixTip)
+  if (prefix) col.titlePrefix = mergeHeaderTitleIcon(col.titlePrefix, prefix)
+  if (suffix) col.titleSuffix = mergeHeaderTitleIcon(col.titleSuffix, suffix)
 }
 
 // ---------- 叶子列处理：步骤拆分辅助函数（共享上下文 ctx 由 buildColumns 注入）----------
@@ -992,6 +1041,8 @@ const transformLeafColumn = (ctx, rawCol) => {
   applyRenderSlot(ctx, col, field)
   // 3a) headerRender → slots.header
   applyHeaderRender(ctx, col, field)
+  // 3b) 表头前后缀图标 / 提示（映射到 vxe 原生 titlePrefix / titleSuffix）
+  applyHeaderTitleDecorations(col, rawCol)
   // 4) editRender → editable:true + slots.edit（alwaysEdit 列 → 常驻编辑器）
   applyEditRenderSlot(ctx, col, field, rawCol)
   // 5) 默认过滤值注入
@@ -1018,6 +1069,8 @@ const transformColumn = (ctx, rawCol) => {
     if (col.children.length === 0) return null
     // 父分组列也支持 headerRender（自定义表头渲染）
     applyHeaderRender(ctx, col, col.field || '')
+    // 父分组列同样支持表头前后缀图标 / 提示
+    applyHeaderTitleDecorations(col, rawCol)
     return col
   }
   return transformLeafColumn(ctx, rawCol)

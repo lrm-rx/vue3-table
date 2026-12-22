@@ -12,8 +12,11 @@
  *  7. 分组表头 + checkbox / seq / 操作列：特殊列与子列互不影响
  *  8. 拖拽调小 + 个性化持久化：自动列宽可拖小于自动值，刷新后保持
  *  9. 表头换行开关与自动列宽共存
+ * 10. 声明式表头前后缀（headerPrefix / headerSuffix / 提示）：图标计入自动列宽，分组表头同样支持；
+ *     提示支持函数 / ref（来自状态管理或接口），更新后无需重建列
+ * 11. 实例方法 updateColumnConfig：单个 / 批量 / 深层分组嵌套修改列配置
  */
-import { ref } from "vue";
+import { reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
 import TablePro from "@/components/tablePro/index.vue";
 
@@ -187,6 +190,92 @@ const wrapColumns = [
   { field: "address", title: "详细居住地址信息", width: 90 },
   { field: "remark", title: "备注说明信息", width: 60, filterType: "FilterInput" },
 ];
+
+// 场景九：声明式表头前后缀（对齐 formPro 的 titlePrefix / titleSuffix 用法）
+// 仅配置提示时使用 vxe 默认图标（question-circle-fill，即 QuestionFilled 语义）
+// 提示支持函数 / ref：分别模拟「来自状态管理」与「来自接口」，更新后无需重建列
+const headerTipState = reactive({ name: "请输入真实姓名（来自状态管理）" });
+const remoteAccountTip = ref("");
+const updateHeaderTipState = () => {
+  headerTipState.name = `请输入真实姓名（store 更新于 ${new Date().toLocaleTimeString()}）`;
+};
+const loadAccountTip = () => {
+  remoteAccountTip.value = "加载中…";
+  setTimeout(() => {
+    remoteAccountTip.value = `账号全局唯一（接口返回于 ${new Date().toLocaleTimeString()}）`;
+  }, 300);
+};
+const decoratedColumns = [
+  { field: "name", title: "姓名", headerPrefixTip: () => headerTipState.name },
+  {
+    field: "account",
+    title: "登录账号",
+    headerPrefix: "vxe-icon-info-circle-fill",
+    headerPrefixTip: remoteAccountTip,
+    sortable: true,
+  },
+  {
+    field: "email",
+    title: "电子邮箱地址",
+    headerSuffix: "vxe-icon-warning-triangle-fill",
+    headerSuffixTip: "邮箱用于接收通知，请谨慎修改",
+    sortable: true,
+    filterType: "FilterInput",
+  },
+  {
+    title: "基本信息",
+    headerPrefixTip: "分组表头同样支持前后缀与提示",
+    children: [
+      { field: "department", title: "所属部门" },
+      { field: "role", title: "角色" },
+    ],
+  },
+  { field: "remark", title: "备注" },
+];
+
+// 场景十：实例方法 updateColumnConfig（单个 / 批量 / 深层分组嵌套）
+const patchTableRef = ref(null);
+const patchColumns = ref([
+  { field: "name", title: "姓名", width: 100 },
+  {
+    title: "基本信息",
+    children: [
+      { field: "department", title: "所属部门", width: 120 },
+      { field: "role", title: "角色", width: 100 },
+    ],
+  },
+  { field: "remark", title: "备注", width: 160 },
+]);
+const applySingleColumnPatch = () => {
+  const count = patchTableRef.value?.updateColumnConfig({
+    field: "name",
+    title: "姓名（单个）",
+    width: 140,
+    headerPrefixTip: "单个补丁：来自实例方法",
+  });
+  ElMessage.success(`单个补丁已应用：${count} 条`);
+};
+const applyBatchColumnPatch = () => {
+  const count = patchTableRef.value?.updateColumnConfig([
+    { field: "remark", title: "备注（批量）", width: 220, headerSuffixTip: "批量补丁 1" },
+    { field: "name", width: 120 },
+  ]);
+  ElMessage.success(`批量补丁已应用：${count} 条`);
+};
+const applyGroupColumnPatch = () => {
+  const count = patchTableRef.value?.updateColumnConfig({
+    path: ["基本信息", "角色"],
+    title: "角色（深层）",
+    width: 150,
+    headerPrefixTip: "path 定位分组子列",
+  });
+  ElMessage.success(`深层补丁已应用：${count} 条`);
+};
+const clearColumnPatchTip = () => {
+  // 值传 undefined 删除该配置项（补丁只叠加，删除需显式声明）
+  patchTableRef.value?.updateColumnConfig({ field: "name", headerPrefixTip: undefined });
+  ElMessage.success("已删除「姓名」列的表头提示配置");
+};
 </script>
 
 <template>
@@ -364,6 +453,64 @@ const wrapColumns = [
         :header-wrap="headerWrapEnabled"
         height="auto"
         style="height: 340px"
+      />
+    </el-card>
+
+    <el-card class="auto-width-demo__card">
+      <template #header>
+        <b>场景九：声明式表头前后缀 + 提示（自动列宽计入图标预算）</b>
+      </template>
+      <p class="auto-width-demo__tip">
+        预期：「姓名」仅有前缀提示时使用默认问号图标；「登录账号」自定义前缀图标 + 提示；
+        「电子邮箱地址」后缀图标 + 提示，且排序 / 过滤图标齐全不重叠；
+        前后缀图标均计入自动列宽（每个按 iconWidth=18px 预留），分组表头「基本信息」同样支持。
+        悬停图标展示提示文案。「姓名」提示来自状态管理（函数），「登录账号」提示来自接口（ref）：
+        点击下方按钮更新后再次悬停即为最新文案，列配置无需重建。
+      </p>
+      <el-space wrap style="margin-bottom: 12px">
+        <el-button size="small" type="primary" @click="updateHeaderTipState">
+          更新 store 提示
+        </el-button>
+        <el-button size="small" @click="loadAccountTip">模拟接口拉取提示</el-button>
+        <span class="auto-width-demo__tip" style="margin: 0">
+          当前接口文案：{{ remoteAccountTip || "（未加载）" }}
+        </span>
+      </el-space>
+      <TablePro
+        table-id="autoWidthScenario9"
+        :columns="decoratedColumns"
+        :data="rows"
+        :pagination="false"
+        height="auto"
+        style="height: 360px"
+      />
+    </el-card>
+
+    <el-card class="auto-width-demo__card">
+      <template #header>
+        <b>场景十：实例方法 updateColumnConfig（单个 / 批量 / 深层分组嵌套）</b>
+      </template>
+      <p class="auto-width-demo__tip">
+        预期：点击按钮后对应列配置即时生效（标题 / 列宽 / 表头提示 / 排序），无需修改父级 columns。
+        「批量」按数组顺序叠加，同一列后者覆盖前者；「深层」用 path（title 或 field 序列）定位分组子列；
+        「删除提示」演示值传 undefined 删除配置项。补丁只叠加不撤销，重复点击为再次覆盖。
+      </p>
+      <el-space wrap style="margin-bottom: 12px">
+        <el-button size="small" type="primary" @click="applySingleColumnPatch">
+          单个：改「姓名」列
+        </el-button>
+        <el-button size="small" @click="applyBatchColumnPatch">批量：改「备注」+「姓名」列</el-button>
+        <el-button size="small" @click="applyGroupColumnPatch">深层：改分组子列「角色」</el-button>
+        <el-button size="small" @click="clearColumnPatchTip">删除「姓名」列提示</el-button>
+      </el-space>
+      <TablePro
+        ref="patchTableRef"
+        table-id="autoWidthScenario10"
+        :columns="patchColumns"
+        :data="rows"
+        :pagination="false"
+        height="auto"
+        style="height: 300px"
       />
     </el-card>
   </div>

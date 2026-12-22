@@ -8,6 +8,7 @@ import {
   reactive,
   readonly,
   computed,
+  shallowRef,
   useSlots,
   useAttrs,
   provide,
@@ -49,6 +50,8 @@ import {
   forEachLeafColumn,
   resolveParamKey,
 } from "./utils/columns.js";
+// 列配置运行时补丁（实例方法 updateColumnConfig：单个 / 批量，支持分组嵌套）
+import { applyColumnPatches } from "./utils/columnPatch.js";
 // 列宽自动计算：拖拽下限放行（自动列宽只作默认宽度，允许用户再调小）
 import { resolveColumnDragMinWidth } from "./utils/columnWidth.js";
 // 过滤/排序状态 → 请求参数（纯函数）
@@ -1159,11 +1162,18 @@ const tableHook = useTable(
     typeof props.requestError === "function" && props.requestError(...args),
 );
 
-// 构建 field → paramKey 映射（vxe-grid getColumns() 不保留自定义 params 属性，需从 props.columns 查找）
+// ========== 列配置运行时补丁（实例方法 updateColumnConfig）==========
+// 单个 / 批量修改列配置：按 field、path（从根到目标列的 title / field 序列）或
+// title（分组父列）定位，递归 children 命中深层列。补丁与原列配置一起参与 buildColumns，
+// 未命中列不做任何拷贝；columnPatches 用 shallowRef，仅在调用方法时替换数组触发重建。
+const columnPatches = shallowRef([]);
+const rawColumns = computed(() => applyColumnPatches(props.columns, columnPatches.value));
+
+// 构建 field → paramKey 映射（vxe-grid getColumns() 不保留自定义 params 属性，需从原始列配置查找）
 // 复用于 getFilterSortState / collectCheckboxFilterParams，避免重复遍历
 const buildFieldToParamKeyMap = () => {
   const m = new Map();
-  forEachLeafColumn(props.columns || [], (col) => {
+  forEachLeafColumn(rawColumns.value || [], (col) => {
     if (col.field) m.set(col.field, resolveParamKey(col));
   });
   return m;
@@ -1175,7 +1185,7 @@ const buildFieldToParamKeyMap = () => {
 // recompute 时作为 config 传入，依赖追踪与原先在 computed 内直接读 props 等价。
 const mergedColumns = computed(() =>
   buildColumns({
-    columns: props.columns,
+    columns: rawColumns.value,
     defaultColumnConfig: props.defaultColumnConfig,
     initParam: props.initParam,
     slots,
@@ -1196,6 +1206,26 @@ const mergedColumns = computed(() =>
   }),
 );
 
+/**
+ * 实例方法：修改列配置（单个 / 批量，支持深层嵌套分组列）
+ * 补丁按调用顺序叠加，同一列多次传入时后者覆盖前者；列配置重建后表格自动重载列。
+ * @param {Object|Object[]} patch 单个补丁或补丁数组：
+ *   - field   按叶子列字段定位；
+ *   - path    按从根到目标列的 title / field 序列定位（分组列更精确，如 ["基本信息", "姓名"]）；
+ *   - title   按分组父列标题定位；
+ *   - 其余字段为要修改的配置，普通对象深合并（params / slots / headerPrefix 等），
+ *     数组与函数整体替换，值为 undefined 时删除该配置项。
+ * @returns {number} 本次应用的补丁条数（无效补丁不计入）
+ */
+const updateColumnConfig = (patch) => {
+  const list = (Array.isArray(patch) ? patch : [patch]).filter(
+    (item) => item && typeof item === "object",
+  );
+  if (!list.length) return 0;
+  columnPatches.value = columnPatches.value.concat(list);
+  return list.length;
+};
+
 // 常驻编辑器列（alwaysEdit）已移除 editRender，vxe 的 keepFields 只收录带
 // editRender/cellRender 的字段，若不补充，写回后 getRecordset() 无法识别修改
 //（cellChanged 会在重算时被错误置回 false）。通过 editDirtyConfig.extraFields 显式纳入。
@@ -1211,7 +1241,7 @@ const alwaysEditFields = computed(() => {
 
 // ========== 函数式/字符串式 editRender 标记 ==========
 // 这两种形式直接绑 row[field]，onEditClosed 不能再用 editLocalState 覆盖（会回滚 + cell-edit-change 参数颠倒）
-// 从 props.columns 收集这类列（mergedColumns 已删除 editRender）供 onEditClosed 分流
+// 从原始列配置收集这类列（mergedColumns 已删除 editRender）供 onEditClosed 分流
 const customEditFields = computed(() => {
   const m = {}
   const visit = (cols) => {
@@ -1226,7 +1256,7 @@ const customEditFields = computed(() => {
       }
     })
   }
-  visit(props.columns || [])
+  visit(rawColumns.value || [])
   return m
 })
 
@@ -1239,10 +1269,10 @@ const getFilterSortState = () => {
   if (!$table) return { filters: [], sorts: [] };
   const cols = $table.getColumns ? $table.getColumns() : [];
   // vxe-grid getColumns() 不保留自定义 params 扩展属性，
-  // 需从原始 props.columns 按 field 查找。forEachLeafColumn 递归 children
+  // 需从原始列配置按 field 查找。forEachLeafColumn 递归 children
   const fieldToParamKey = buildFieldToParamKeyMap();
   const fieldToRenderProps = new Map();
-  forEachLeafColumn(props.columns || [], (col) => {
+  forEachLeafColumn(rawColumns.value || [], (col) => {
     if (col.field && col.filterRender && col.filterRender.props) {
       fieldToRenderProps.set(col.field, col.filterRender.props);
     }
@@ -2011,7 +2041,7 @@ const collectCheckboxFilterParams = (excludeField) => {
   const $table = gridRef.value;
   if (!$table || !$table.getColumns) return {};
   const cols = $table.getColumns();
-  // vxe-grid getColumns() 不保留自定义 params 扩展属性，从 props.columns 查找
+  // vxe-grid getColumns() 不保留自定义 params 扩展属性，从原始列配置查找
   const fieldToParamKey = buildFieldToParamKeyMap();
   const params = {};
   cols.forEach((col) => {
@@ -2988,6 +3018,8 @@ const replaceCellValues = (rows, fields, value = null) => {
 // ========== 暴露常用方法 ==========
 defineExpose({
   gridRef,
+  // 修改列配置（单个 / 批量，支持深层嵌套分组列），详见方法注释
+  updateColumnConfig,
   // 重新加载列配置（配合 customLoadMethod / customStoreMode：切换用户 / 恢复默认后可主动刷新）
   reloadCustomStore,
   // 列配置是否已就绪（预取模式下为 false 时表格尚未挂载）

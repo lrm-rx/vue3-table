@@ -78,6 +78,28 @@ describe("computeAutoColumnWidth", () => {
     ).toBe(100);
   });
 
+  it("表头前后缀图标（titlePrefix / titleSuffix）计入宽度预算", () => {
+    // 标题 36 + 前后缀 2 * 18 + 内边距 12 = 84
+    expect(
+      computeAutoColumnWidth(
+        { title: "用户名", titlePrefix: {}, titleSuffix: {} },
+        cfg,
+      ),
+    ).toBe(84);
+    // 与其它图标叠加：36 + 3 * 18 + 12 = 102
+    expect(
+      computeAutoColumnWidth(
+        {
+          title: "用户名",
+          sortable: true,
+          filters: [{ data: {} }],
+          titlePrefix: { content: "提示" },
+        },
+        cfg,
+      ),
+    ).toBe(102);
+  });
+
   it("结果受 maxWidth 上限约束，且上限不低于下限", () => {
     expect(computeAutoColumnWidth({ title: "超长".repeat(100) }, cfg)).toBe(
       AUTO_COLUMN_WIDTH_DEFAULTS.maxWidth,

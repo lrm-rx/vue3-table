@@ -142,13 +142,16 @@ export const resolveColumnDragMinWidth = (column, option) => {
   return (cfg && Number(cfg.resizableMinWidth)) || AUTO_COLUMN_WIDTH_DEFAULTS.resizableMinWidth
 }
 
-// 表头除标题外的图标数量：排序 / 过滤 / 编辑（编辑图标在可编辑列常驻）
+// 表头除标题外的图标数量：排序 / 过滤 / 编辑 / 前后缀图标
+// 前后缀来自 headerPrefix / headerSuffix（已归一化为 titlePrefix / titleSuffix）或原生配置
 const countHeaderIcons = (col) => {
   if (!col) return 0
   let count = 0
   if (col.sortable) count += 1
   if ((Array.isArray(col.filters) && col.filters.length) || col.filterRender) count += 1
   if (col.editRender) count += 1
+  if (col.titlePrefix || col.headerPrefix) count += 1
+  if (col.titleSuffix || col.headerSuffix) count += 1
   return count
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { h } from "vue";
+import { h, ref } from "vue";
 import {
   buildColumns,
   findColumnByField,
@@ -939,5 +939,160 @@ describe("导出的列工具函数", () => {
     expect(resolveParamKey({ field: "x", params: { defParamKey: "xx" } })).toBe("xx");
     expect(resolveParamKey({ field: "x" })).toBe("x");
     expect(resolveParamKey(null, "fb")).toBe("fb");
+  });
+});
+
+describe("表头前后缀（headerPrefix / headerSuffix / 提示）", () => {
+  it("仅配置提示：映射为 titlePrefix / titleSuffix 的 content，不指定图标（走 vxe 默认问号图标）", () => {
+    const { result } = run([
+      {
+        field: "a",
+        title: "姓名",
+        headerPrefixTip: "请输入真实姓名",
+        headerSuffixTip: "后缀说明",
+      },
+    ]);
+    expect(result[0].titlePrefix).toEqual({ content: "请输入真实姓名" });
+    expect(result[0].titleSuffix).toEqual({ content: "后缀说明" });
+    expect(result[0].titlePrefix.icon).toBeUndefined();
+  });
+
+  it("图标类名 + 提示：同时设置 icon 与 content", () => {
+    const { result } = run([
+      {
+        field: "a",
+        title: "账号",
+        headerPrefix: "vxe-icon-info-circle-fill",
+        headerPrefixTip: "账号全局唯一",
+      },
+    ]);
+    expect(result[0].titlePrefix).toEqual({
+      icon: "vxe-icon-info-circle-fill",
+      content: "账号全局唯一",
+    });
+    expect(result[0].titleSuffix).toBeUndefined();
+  });
+
+  it("图标对象：保留 iconStatus 与用户自定义 content（提示不覆盖已有 content）", () => {
+    const { result } = run([
+      {
+        field: "a",
+        title: "邮箱",
+        headerSuffix: {
+          icon: "vxe-icon-warning-triangle-fill",
+          iconStatus: "warning",
+          content: "自定义内容",
+        },
+        headerSuffixTip: "提示文案",
+      },
+    ]);
+    expect(result[0].titleSuffix).toEqual({
+      icon: "vxe-icon-warning-triangle-fill",
+      iconStatus: "warning",
+      content: "自定义内容",
+    });
+  });
+
+  it("未配置时不产生 titlePrefix / titleSuffix，且不修改原始列", () => {
+    const raw = { field: "a", title: "姓名" };
+    const { result } = run([raw]);
+    expect(result[0].titlePrefix).toBeUndefined();
+    expect(result[0].titleSuffix).toBeUndefined();
+    expect(raw.titlePrefix).toBeUndefined();
+  });
+
+  it("分组表头父列同样支持前后缀与提示，子列不受影响", () => {
+    const { result } = run([
+      {
+        title: "基本信息",
+        headerPrefixTip: "分组说明",
+        children: [{ field: "a", title: "姓名" }],
+      },
+    ]);
+    expect(result[0].titlePrefix).toEqual({ content: "分组说明" });
+    expect(result[0].children[0].titlePrefix).toBeUndefined();
+  });
+
+  it("前后缀图标计入自动列宽（每个 iconWidth=18），不影响原有标题测量", () => {
+    const { result } = run([
+      { field: "a", title: "用户名", headerPrefixTip: "前", headerSuffixTip: "后" },
+    ]);
+    // 标题 36 + 前后缀图标 2 * 18 + 内边距 12 = 84
+    expect(result[0].minWidth).toBe(84);
+  });
+
+  it("自定义表头（headerRender）仍按原规则跳过自动列宽，装饰不影响该行为", () => {
+    const { result } = run([
+      {
+        field: "a",
+        title: "手机号",
+        headerPrefixTip: "提示",
+        headerRender: () => h("span", null, "📱 手机号"),
+      },
+    ]);
+    expect(result[0].minWidth).toBe(120);
+    expect(result[0].titlePrefix).toEqual({ content: "提示" });
+  });
+
+  it("提示支持函数：content 惰性求值，store 更新后读取到最新文案", () => {
+    const tips = { name: "旧提示" };
+    const { result } = run([
+      { field: "a", title: "姓名", headerPrefixTip: () => tips.name },
+    ]);
+    expect(result[0].titlePrefix.content).toBe("旧提示");
+    tips.name = "新提示（store / 接口更新）";
+    expect(result[0].titlePrefix.content).toBe("新提示（store / 接口更新）");
+  });
+
+  it("提示支持 ref：赋值后无需重建列即可读取最新文案，图标配置保持", () => {
+    const tipRef = ref("");
+    const { result } = run([
+      {
+        field: "a",
+        title: "账号",
+        headerPrefix: "vxe-icon-info-circle-fill",
+        headerPrefixTip: tipRef,
+      },
+    ]);
+    expect(result[0].titlePrefix.content).toBe("");
+    tipRef.value = "账号全局唯一";
+    expect(result[0].titlePrefix.content).toBe("账号全局唯一");
+    expect(result[0].titlePrefix.icon).toBe("vxe-icon-info-circle-fill");
+  });
+
+  it("分组父列同样支持动态提示（ref）", () => {
+    const tipRef = ref("基础信息说明");
+    const { result } = run([
+      {
+        title: "基本信息",
+        headerPrefixTip: tipRef,
+        children: [{ field: "a", title: "姓名" }],
+      },
+    ]);
+    expect(result[0].titlePrefix.content).toBe("基础信息说明");
+    tipRef.value = "更新后的分组说明";
+    expect(result[0].titlePrefix.content).toBe("更新后的分组说明");
+  });
+
+  it("动态提示同样计入自动列宽（与文案内容无关）", () => {
+    const { result } = run([
+      { field: "a", title: "用户名信息", headerPrefixTip: () => "提示" },
+    ]);
+    // 标题 60 + 前缀图标 18 + 内边距 12 = 90
+    expect(result[0].minWidth).toBe(90);
+  });
+
+  it("原生 titlePrefix 与 headerPrefix 合并时保留动态 content", () => {
+    const tipRef = ref("原生 + 声明式");
+    const { result } = run([
+      {
+        field: "a",
+        title: "姓名",
+        titlePrefix: { icon: "vxe-icon-user" },
+        headerPrefixTip: tipRef,
+      },
+    ]);
+    expect(result[0].titlePrefix.icon).toBe("vxe-icon-user");
+    expect(result[0].titlePrefix.content).toBe("原生 + 声明式");
   });
 });
