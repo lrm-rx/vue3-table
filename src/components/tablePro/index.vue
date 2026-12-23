@@ -1315,9 +1315,39 @@ const getFilterSortState = () => {
 // 「gridProps → vxe computeSortOpts → localProcessedData → renderData → gridProps」
 // 的响应式循环（Maximum recursive updates exceeded）。
 const localFilterSortState = ref({ filters: [], sorts: [] });
-const bumpLocalFilterSort = () => {
+// 本地过滤/排序是同步全量计算（大数据量下可达数十毫秒），用户触发时给表格加 loading：
+// 先亮 loading 并让出渲染帧，再在下一个宏任务中执行计算，避免点击后界面无任何反馈直接卡住
+const localFilterSortLoading = ref(false);
+let localFilterSortSeq = 0;
+// 让出一个宏任务：先让 loading 遮罩完成绘制，再开始全量过滤/排序
+const waitMacrotask = () => new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * 收集最新过滤/排序状态并驱动本地重算
+ * @param {Object} [opts] immediate=true 时同步应用且不显示 loading
+ *   （用于挂载/默认值初始化：此时并非用户操作，同步应用可避免首屏数据闪动）
+ */
+const bumpLocalFilterSort = async (opts = {}) => {
   // 事件上下文（非响应式）中收集最新过滤/排序状态，驱动 localProcessedData 重算
-  localFilterSortState.value = getFilterSortState();
+  const next = getFilterSortState();
+  // 开关关闭（后端参与）或同步应用：不显示 loading
+  if (!props.localFilterSort || opts.immediate) {
+    // 作废可能仍在等待的延迟计算，避免旧状态覆盖本次同步结果
+    localFilterSortSeq += 1;
+    localFilterSortLoading.value = false;
+    localFilterSortState.value = next;
+    return;
+  }
+  // 连续触发（如多列排序逐列 sort-change）只保留最后一轮，避免旧状态覆盖新状态
+  localFilterSortSeq += 1;
+  const seq = localFilterSortSeq;
+  localFilterSortLoading.value = true;
+  await nextTick();
+  await waitMacrotask();
+  if (seq !== localFilterSortSeq) return;
+  localFilterSortState.value = next;
+  // 计算与表格渲染在 nextTick 内完成后收起 loading
+  await nextTick();
+  if (seq === localFilterSortSeq) localFilterSortLoading.value = false;
 };
 // 本地处理的数据源：静态数据模式取 props.data，远程数据模式取接口返回的当前页数据
 const localSourceData = computed(() =>
@@ -1336,7 +1366,7 @@ const localProcessedData = computed(() => {
 watch(
   () => props.localFilterSort,
   (enabled) => {
-    if (enabled) bumpLocalFilterSort();
+    if (enabled) bumpLocalFilterSort({ immediate: true });
   },
 );
 
@@ -1714,12 +1744,12 @@ const applyInitVxeUIState = (sortFields, sortOrders) => {
     // 4d) 本地过滤排序开关开启：默认过滤/排序已同步到 vxe UI 状态，触发本地重算
     // （开关关闭时数据由后端过滤排序，无需处理）
     if (props.localFilterSort) {
-      bumpLocalFilterSort();
+      bumpLocalFilterSort({ immediate: true });
       // vxe 可能在自身的 nextTick 中才完成 filter checked 状态的最终应用，
       // 此处 nextTick 收集到的可能仍是 checked=false 的中间态。
       // 延迟一拍（宏任务）确保收集到最终的激活状态，避免首屏本地过滤
       // 与用户首次交互后的结果不一致（如默认过滤首屏未生效、交互后才生效）。
-      setTimeout(() => bumpLocalFilterSort(), 0);
+      setTimeout(() => bumpLocalFilterSort({ immediate: true }), 0);
     }
   });
 };
@@ -1754,8 +1784,8 @@ onMounted(() => {
   // 包装 $table.showValidTooltip：统一接管「编辑态即时校验 + 提交兜底」两条浮层路径的左缘对齐
   patchShowValidTooltip();
   // 本地过滤排序开关开启：挂载完成后收集一次过滤/排序状态（覆盖 initParam 默认值与
-  // sortConfig.defaultSort 等 vxe 挂载期应用的状态）
-  if (props.localFilterSort) bumpLocalFilterSort();
+  // sortConfig.defaultSort 等 vxe 挂载期应用的状态）；挂载阶段同步应用，不闪 loading
+  if (props.localFilterSort) bumpLocalFilterSort({ immediate: true });
   if (isRemoteMode.value && props.requestAuto) {
     // 注：updatedTotalParam 把 searchParam（含默认 filter/sort）同步到 totalParam，
     // 否则 getTableList 只发 pageParam 会丢失 filter/sort 默认值
@@ -2721,6 +2751,8 @@ const gridProps = computed(() => {
       showHeaderOverflow: props.headerWrap ? false : "title",
       columns: mergedColumns.value,
       data: renderData.value,
+      // 本地过滤/排序计算期间展示表格 loading（用户自带的 loading 属性同时保留）
+      loading: localFilterSortLoading.value || !!restAttrs.loading,
       // 校验规则透传到 vxe-grid，配合暴露的 validate / fullValidate 方法
       editRules: props.editRules,
       // 校验提示配置合成（用户未显式设置 message 时补 'default' 智能模式）

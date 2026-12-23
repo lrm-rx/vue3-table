@@ -220,6 +220,58 @@ describe("过滤 + 排序组合", () => {
   });
 });
 
+describe("点号嵌套字段（field: a.b.c）", () => {
+  const rows = [
+    { id: 1, user: { dept: { name: "技术部" }, age: 30 } },
+    { id: 2, user: { dept: { name: "产品部" }, age: 20 } },
+    { id: 3, user: { dept: { name: "技术部" }, age: 10 } },
+    { id: 4, user: null },
+  ];
+
+  it("过滤：嵌套字段参与匹配（FilterInput / FilterCheckbox / FilterNumberRange）", () => {
+    expect(
+      applyLocalFilterSort(rows, [filter("user.dept.name", "FilterInput", { value: "技术" })], []).map(
+        (r) => r.id,
+      ),
+    ).toEqual([1, 3]);
+    expect(
+      applyLocalFilterSort(
+        rows,
+        [filter("user.dept.name", "FilterCheckbox", { values: ["产品部"] })],
+        [],
+      ).map((r) => r.id),
+    ).toEqual([2]);
+    expect(
+      applyLocalFilterSort(
+        rows,
+        [filter("user.age", "FilterNumberRange", { values: [18, 25] })],
+        [],
+      ).map((r) => r.id),
+    ).toEqual([2]);
+  });
+
+  it("排序：嵌套字段取值参与比较，路径中断视为空值排最后", () => {
+    expect(
+      applyLocalFilterSort(rows, [], [sort("user.age", "asc")]).map((r) => r.id),
+    ).toEqual([3, 2, 1, 4]);
+  });
+
+  it("选项提取：目标列与级联列均支持嵌套字段", () => {
+    expect(extractCheckboxOptions(rows, "user.dept.name", [])).toEqual([
+      { label: "(2)技术部", value: "技术部" },
+      { label: "(1)产品部", value: "产品部" },
+    ]);
+    expect(
+      extractCheckboxOptions(rows, "user.dept.name", [
+        filter("user.age", "FilterNumberRange", { values: [15, null] }),
+      ]),
+    ).toEqual([
+      { label: "(1)技术部", value: "技术部" },
+      { label: "(1)产品部", value: "产品部" },
+    ]);
+  });
+});
+
 // ========== FilterCheckbox 本地选项提取（单趟融合 + 记忆化）==========
 describe("extractCheckboxOptions 基础提取", () => {
   it("空数据 / 非数组 / 无 field 返回 []", () => {

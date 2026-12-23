@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { reactive, h } from "vue";
+import { reactive, h, nextTick } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import TablePro from "../../src/components/tablePro/index.vue";
 import Pagination from "../../src/components/tablePro/pagination/Pagination.vue";
@@ -29,6 +29,16 @@ const mountTablePro = async (props = {}, grid = {}) => {
 };
 
 const gridAttrs = (wrapper) => wrapper.findComponent({ name: "VxeGridStub" }).vm.$attrs;
+
+// 本地过滤/排序由用户触发时会先亮 loading，再延后一个宏任务计算（便于展示加载态）。
+// flushPromises 走 setImmediate，等不到该定时器，需按轮等待「宏任务 + loading 收起」
+const flushLocalFilterSort = async (wrapper) => {
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+    if (!gridAttrs(wrapper).loading) break;
+  }
+};
 
 const makeRows = (n) =>
   Array.from({ length: n }, (_, i) => ({
@@ -194,7 +204,7 @@ describe("TablePro 静态模式（本地数据 + 分页 + 列转换）", () => {
     grid.mock.sorts = [{ field: "age", order: "desc" }];
     const attrs = gridAttrs(wrapper);
     attrs.onSortChange({});
-    await flushPromises();
+    await flushLocalFilterSort(wrapper);
 
     const data = gridAttrs(wrapper).data;
     expect(data).toHaveLength(10);
@@ -222,7 +232,7 @@ describe("TablePro 静态模式（本地数据 + 分页 + 列转换）", () => {
 
     grid.mock.sorts = [{ field: "age", order: "desc" }];
     gridAttrs(wrapper).onSortChange({});
-    await flushPromises();
+    await flushLocalFilterSort(wrapper);
 
     // 排序改变顺序后回到第 1 页，展示全量排序结果的前 10 条
     expect(wrapper.findComponent(Pagination).props("pagerConfig").currentPage).toBe(
@@ -231,6 +241,49 @@ describe("TablePro 静态模式（本地数据 + 分页 + 列转换）", () => {
     expect(gridAttrs(wrapper).data.map((r) => r.id)).toEqual([
       25, 24, 23, 22, 21, 20, 19, 18, 17, 16,
     ]);
+  });
+
+  it("localFilterSort=true：本地排序计算期间表格显示 loading，计算完成后收起", async () => {
+    const { wrapper, grid } = await mountTablePro({
+      columns: STATIC_COLUMNS,
+      data: makeRows(25),
+      pagination: true,
+      localFilterSort: true,
+    });
+    expect(gridAttrs(wrapper).loading).toBeFalsy();
+
+    grid.mock.sorts = [{ field: "age", order: "desc" }];
+    gridAttrs(wrapper).onSortChange({});
+    await nextTick();
+    // 计算尚未开始，表格已进入加载态
+    expect(gridAttrs(wrapper).loading).toBe(true);
+
+    await flushLocalFilterSort(wrapper);
+    expect(gridAttrs(wrapper).loading).toBe(false);
+  });
+
+  it("localFilterSort=true：点号路径字段参与本地排序，路径中断视为空值排最后", async () => {
+    const cities = ["shenzhen", "beijing", "shanghai", "hangzhou"];
+    const rows = makeRows(4).map((r) => ({
+      ...r,
+      profile: { contact: { city: cities[r.id - 1] } },
+    }));
+    // 第 5 行路径中断（profile 缺失），应作为空值排在最后
+    rows.push({ ...makeRows(5)[4], profile: null });
+    const { wrapper, grid } = await mountTablePro({
+      columns: [
+        { type: "seq", width: 60, title: "序号" },
+        { field: "profile.contact.city", title: "城市", sortable: true },
+      ],
+      data: rows,
+      localFilterSort: true,
+    });
+
+    grid.mock.sorts = [{ field: "profile.contact.city", order: "asc" }];
+    gridAttrs(wrapper).onSortChange({});
+    await flushLocalFilterSort(wrapper);
+
+    expect(gridAttrs(wrapper).data.map((r) => r.id)).toEqual([2, 4, 3, 1, 5]);
   });
 
   it("sortConfig 默认传 chronological=true（多列优先点击顺序），可显式覆盖", async () => {

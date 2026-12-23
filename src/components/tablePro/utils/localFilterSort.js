@@ -24,6 +24,32 @@ import dayjs from "dayjs";
 
 const isBlank = (v) => v == null || v === "";
 
+// 字段取值：支持点号路径（a.b.c），与 vxe 读取单元格值的语义保持一致
+// （vxe 通过 XEUtils.get(row, column.field) 取值，因此列展示/原生排序过滤天然支持嵌套字段）
+// 按 field 记忆化编译取值器，避免每行每列重复 split
+const fieldGetterCache = new Map();
+const resolveFieldGetter = (field) => {
+  const key = String(field);
+  const cached = fieldGetterCache.get(key);
+  if (cached) return cached;
+  const segments = key.split(".");
+  // 单段字段走最快路径，多段字段逐级下钻（路径中断视为空值）
+  const isSingleSegment = segments.length === 1;
+  const firstSegment = segments[0];
+  const getter = (row) => {
+    if (row == null) return undefined;
+    if (isSingleSegment) return row[firstSegment];
+    let cur = row;
+    for (const seg of segments) {
+      if (cur == null) return undefined;
+      cur = cur[seg];
+    }
+    return cur;
+  };
+  fieldGetterCache.set(key, getter);
+  return getter;
+};
+
 // 解析为 dayjs 实例，无法解析时返回 null
 const toDay = (v) => {
   if (isBlank(v)) return null;
@@ -145,8 +171,9 @@ export const applyLocalFilterSort = (data, filters, sorts) => {
     const matchersByField = new Map();
     activeFilters.forEach((f) => {
       const matcher = FILTER_MATCHERS[f.type];
+      const getValue = resolveFieldGetter(f.field);
       const list = matchersByField.get(f.field) || [];
-      list.push((row) => matcher(row[f.field], f.data));
+      list.push((row) => matcher(getValue(row), f.data));
       matchersByField.set(f.field, list);
     });
     rows = source.filter((row) => {
@@ -160,13 +187,13 @@ export const applyLocalFilterSort = (data, filters, sorts) => {
 
   // 排序：多字段按优先级依次比较（desc 取反）
   const sortFields = activeSorts.map((s) => ({
-    field: s.field || s.property,
+    getValue: resolveFieldGetter(s.field || s.property),
     desc: s.order === "desc",
   }));
   return [...rows].sort((rowA, rowB) => {
-    for (const { field, desc } of sortFields) {
-      const a = rowA ? rowA[field] : undefined;
-      const b = rowB ? rowB[field] : undefined;
+    for (const { getValue, desc } of sortFields) {
+      const a = rowA ? getValue(rowA) : undefined;
+      const b = rowB ? getValue(rowB) : undefined;
       // 空值恒排最后，不随 asc/desc 翻转（不受 desc 取反影响）
       const aEmpty = isBlank(a);
       const bEmpty = isBlank(b);
@@ -217,19 +244,9 @@ const buildOtherFiltersSignature = (groups) => {
   return parts.join("~");
 };
 
-/**
- * 从全量数据提取目标列的去重选项（带缓存）
- * @param {Array} data 分页前全量数据（作为 WeakMap 缓存键，替换数据源自动换新缓存）
- * @param {string} field 目标列字段名
- * @param {Array} filters getFilterSortState 收集的全部列过滤状态
- * @returns {Array<{label:string, value:*}>} 去重选项（label 前缀 "(行数)"，
- *   保持首次出现顺序与原始值类型）
- */
-export const extractCheckboxOptions = (data, field, filters) => {
-  const source = Array.isArray(data) ? data : [];
-  if (!field || !source.length) return [];
-
-  // 构建「其他列」匹配器分组（排除自身列、忽略未激活/未知类型）
+// 构建「其他列」匹配器分组（排除目标列自身、忽略未激活/未知类型）
+// 返回 Map<field, matcherFn[]>，matcherFn 挂 __type/__data 供缓存签名使用
+const buildOtherFilterGroups = (field, filters) => {
   const groups = new Map();
   (filters || []).forEach((f) => {
     if (
@@ -242,43 +259,48 @@ export const extractCheckboxOptions = (data, field, filters) => {
       return;
     }
     const matcher = FILTER_MATCHERS[f.type];
+    const getValue = resolveFieldGetter(f.field);
     const list = groups.get(f.field) || [];
     // 挂元数据供签名使用（匹配时忽略）
-    const fn = (row) => matcher(row[f.field], f.data);
+    const fn = (row) => matcher(getValue(row), f.data);
     fn.__type = f.type;
     fn.__data = f.data;
     list.push(fn);
     groups.set(f.field, list);
   });
+  return groups;
+};
 
-  const cacheKey = `${checkboxOptionsTick}|${source.length}|${field}|${buildOtherFiltersSignature(groups)}`;
-  let cacheMap = checkboxOptionsCache.get(source);
-  if (cacheMap && cacheMap.has(cacheKey)) return cacheMap.get(cacheKey);
+// 同一列的多个过滤条件为「或」：命中任一即通过（显式循环，避免逐行分配回调闭包）
+const isAnyMatcherHit = (matchers, row) => {
+  for (const match of matchers) {
+    if (match(row)) return true;
+  }
+  return false;
+};
 
-  // 单趟融合：其他列 AND（同列 OR）通过即提取目标列值，按 String 键归并计数
-  const groupList = [...groups.values()];
-  // String(v) → { value: 首次出现的原始值, count: 行数 }（Map 保持首次出现顺序）
+// 其他列过滤：列间「且」、同列「或」，全部通过才返回 true
+const isRowMatchedByGroups = (row, groupList) => {
+  for (const matchers of groupList) {
+    if (!isAnyMatcherHit(matchers, row)) return false;
+  }
+  return true;
+};
+
+/**
+ * 单趟统计：对通过「其他列」过滤的行，按 String 键归并目标列取值并计数
+ * @param {Array} source 全量数据
+ * @param {Array<Array<Function>>} groupList 其他列匹配器分组
+ * @param {Function} getFieldValue 目标列取值器（支持点号路径）
+ * @returns {Map<string, {value:*, count:number}>} 保持首次出现顺序的计数表
+ */
+const tallyFieldValues = (source, groupList, getFieldValue) => {
   const tally = new Map();
   for (let i = 0; i < source.length; i += 1) {
     const row = source[i];
     if (!row) continue;
-    let pass = true;
-    for (let g = 0; g < groupList.length; g += 1) {
-      const matchers = groupList[g];
-      let hit = false;
-      for (let j = 0; j < matchers.length; j += 1) {
-        if (matchers[j](row)) {
-          hit = true;
-          break;
-        }
-      }
-      if (!hit) {
-        pass = false;
-        break;
-      }
-    }
-    if (!pass) continue;
-    const v = row[field];
+    if (!isRowMatchedByGroups(row, groupList)) continue;
+    const v = getFieldValue(row);
     // 空值与对象/数组类型不生成选项（无法按 String 宽松比较有效命中）
     if (v == null || v === "" || typeof v === "object") continue;
     // 与 FilterCheckbox 匹配一致按 String 归并，保留首次出现的原始值并累计行数
@@ -290,6 +312,33 @@ export const extractCheckboxOptions = (data, field, filters) => {
       tally.set(k, { value: v, count: 1 });
     }
   }
+  return tally;
+};
+
+/**
+ * 从全量数据提取目标列的去重选项（带缓存）
+ * @param {Array} data 分页前全量数据（作为 WeakMap 缓存键，替换数据源自动换新缓存）
+ * @param {string} field 目标列字段名
+ * @param {Array} filters getFilterSortState 收集的全部列过滤状态
+ * @returns {Array<{label:string, value:*}>} 去重选项（label 前缀 "(行数)"，
+ *   保持首次出现顺序与原始值类型）
+ */
+export const extractCheckboxOptions = (data, field, filters) => {
+  const source = Array.isArray(data) ? data : [];
+  if (!field || !source.length) return [];
+
+  // 其他列过滤条件（排除自身列）：既参与行过滤，也参与缓存签名
+  const groups = buildOtherFilterGroups(field, filters);
+  const cacheKey = `${checkboxOptionsTick}|${source.length}|${field}|${buildOtherFiltersSignature(groups)}`;
+  let cacheMap = checkboxOptionsCache.get(source);
+  if (cacheMap && cacheMap.has(cacheKey)) return cacheMap.get(cacheKey);
+
+  // 单趟融合：其他列 AND（同列 OR）通过即提取目标列值，按 String 键归并计数
+  const tally = tallyFieldValues(
+    source,
+    [...groups.values()],
+    resolveFieldGetter(field),
+  );
 
   // 计数写入 label 前缀：如 value=1 出现 10 次 → { label: "(10)1", value: 1 }
   const result = [];

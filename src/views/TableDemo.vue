@@ -505,6 +505,8 @@ const onRequestError = (error) => {
 
 // ========== 静态表演示：本地过滤 + 排序 ==========
 const staticRoles = ["admin", "editor", "viewer", "developer"];
+// 嵌套字段（profile.contact.city）取值池，用于演示点号路径字段的本地过滤/排序
+const staticCities = ["杭州", "上海", "北京", "深圳"];
 const localFilterSortEnabled = ref(true);
 const staticFilterApiCalls = ref(0);
 const staticRequestFilterApi = (params) => {
@@ -538,6 +540,11 @@ const genStaticData = () => {
       department: i > 20 ? "海外事业部" : departments[i % departments.length],
       age: i % 9 === 0 ? null : 20 + ((i * 7) % 30),
       createTime: `2024-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`,
+      // 嵌套字段示例：列 field 用点号路径 profile.contact.city，
+      // 本地过滤（FilterCheckbox）/ 排序均按该路径取值，与 vxe 原生取值语义一致
+      profile: {
+        contact: { city: staticCities[(i * 3) % staticCities.length] },
+      },
     });
   }
   return list;
@@ -585,6 +592,20 @@ const staticColumns = ref([
     title: "部门",
     sortable: true,
     filterType: "FilterCheckbox",
+  },
+  {
+    // 点号路径字段（a.b.c）：本地过滤 / 排序均支持，取值与列渲染一致
+    field: "profile.contact.city",
+    title: "城市（嵌套字段）",
+    width: 160,
+    sortable: true,
+    filterType: "FilterCheckbox",
+    filterRender: {
+      name: "FilterCheckbox",
+      props: {
+        options: staticCities.map((city) => ({ label: city, value: city })),
+      },
+    },
   },
   {
     field: "age",
