@@ -44,6 +44,8 @@ const formData = ref({
 const columns = ref(3);
 // 「只显示必填」开关
 const onlyRequired = ref(false);
+// 「始终显示填写提示」开关：关闭时由字段控件首次聚焦/点击触发并保持
+const alwaysShowTip = ref(false);
 // 「隐藏字段提交值」选择（hiddenValue）：隐藏字段提交时改写为指定值，便于后端清空字段
 // keep → 不改写（按原值提交）；empty → 空字符串；null → null；zero → 数字 0
 const hiddenValueType = ref("keep");
@@ -851,6 +853,10 @@ const toggleEmailRequired = () => {
       <span style="font-size: 13px; color: #606266">
         仅显示必填项（onlyRequired）：当前 <b>{{ onlyRequired }}</b>
       </span>
+      <el-switch v-model="alwaysShowTip" class="always-show-tip-switch" />
+      <span style="font-size: 13px; color: #606266">
+        始终显示填写提示（alwaysShowTip）：当前 <b>{{ alwaysShowTip }}</b>
+      </span>
       <span style="font-size: 13px; color: #606266">隐藏字段提交值（hiddenValue）：</span>
       <el-radio-group v-model="hiddenValueType" size="small">
         <el-radio-button value="keep">不改写</el-radio-button>
@@ -897,6 +903,7 @@ const toggleEmailRequired = () => {
       :title-colon="true"
       :title-bold="true"
       :only-required="onlyRequired"
+      :always-show-tip="alwaysShowTip"
       :hidden-value="hiddenValue"
       :rules="rules"
       label-width="100px"

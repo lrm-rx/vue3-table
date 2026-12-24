@@ -107,6 +107,9 @@ const props = defineProps({
   // 紧凑模式：校验错误 tooltip 展示时长（秒），超时后自动隐藏；默认 3；
   // 传 <=0 表示不自动隐藏（由下一次校验 / clearValidate / resetFields 收敛）。
   errorTipDuration: { type: Number, default: 3 },
+  // 无校验错误时是否始终显示 item.tip。默认 false：初始隐藏，字段控件首次聚焦/点击后
+  // 显示并保持；校验错误时始终隐藏 tip，错误消除后按本开关/触发状态恢复。
+  alwaysShowTip: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(["update:modelValue"]);
@@ -150,8 +153,8 @@ const setUploadRef = (prop, el) => {
 const getUpload = (prop) => uploadRefs[prop];
 
 // 「字段 prop → 当前校验错误信息」映射：由 el-form 的 validate 事件同步。
-// 用于驱动字段「填写提示」(item.tip) 的显隐：无错误时显示 tip（success 色），
-// 校验不通过时隐藏 tip、让位给 el-form-item 的错误提示。
+// 用于驱动字段「填写提示」(item.tip)：校验不通过时隐藏 tip，
+// 让位给 el-form-item 的错误提示；无错误时是否显示由 alwaysShowTip / 触发状态决定。
 const fieldErrors = reactive({});
 // el-form 校验事件：(prop, isValid, message) —— 字段校验状态变化时触发
 const onFormValidate = (prop, isValid, message) => {
@@ -163,6 +166,31 @@ const onFormValidate = (prop, isValid, message) => {
     if (props.compact) showErrorTip(prop);
   }
 };
+
+// 「字段 prop → 已通过控件聚焦/点击触发填写提示」映射。
+// 粘性状态：触发后不因失焦隐藏；校验错误只临时隐藏 tip，resetFields 时清空触发状态。
+const revealedTipFields = reactive({});
+const revealTip = (prop) => {
+  if (prop == null || prop === "" || revealedTipFields[prop]) return;
+  revealedTipFields[prop] = true;
+};
+
+// 仅在字段配置变化时收集仍含 tip 的字段，用于清理已触发状态。
+// 避免配置移除后重新加入同名字段时「继承」旧触发状态。
+const tipFieldPropSet = computed(
+  () =>
+    new Set(
+      flatItems.value
+        .filter((item) => item.tip != null && item.tip !== "")
+        .map((item) => String(item.prop)),
+    ),
+);
+const pruneRevealedTips = (fields) => {
+  for (const prop of Object.keys(revealedTipFields)) {
+    if (!fields.has(prop)) delete revealedTipFields[prop];
+  }
+};
+watch(tipFieldPropSet, pruneRevealedTips);
 
 // —— 紧凑模式（compact）：校验错误 tooltip 显隐 ——
 // errorTipVisible: prop → tooltip 是否可见。由 el-form 的 validate 事件驱动：
@@ -831,6 +859,9 @@ const ownExposed = {
   // 同步收敛紧凑模式的错误 tooltip（含未触发的自动隐藏定时器）。
   resetFields: () => {
     for (const k of Object.keys(fieldErrors)) delete fieldErrors[k];
+    for (const k of Object.keys(revealedTipFields)) {
+      delete revealedTipFields[k];
+    }
     hideAllErrorTips();
     return formRef.value?.resetFields?.();
   },
@@ -892,6 +923,8 @@ defineExpose(ownExposed);
       :compact="compact"
       :unit-slot-width="unitSlotWidth"
       :error-tip-visible="errorTipVisible"
+      :always-show-tip="alwaysShowTip"
+      :revealed-tip-fields="revealedTipFields"
       :collapsible="block.group ? isGroupCollapsible(block.group) : true"
       :collapsed="block.group ? (isGroupCollapsible(block.group) ? isGroupCollapsed(block.group) : false) : false"
       :form-item-refs="formItemRefs"
@@ -901,6 +934,7 @@ defineExpose(ownExposed);
       @update-field="setFieldValue"
       @register-form-item-ref="setFormItemRef"
       @register-upload-ref="setUploadRef"
+      @reveal-tip="revealTip"
       @toggle-group="toggleGroup"
       @toggle-all="toggleGroupAll"
     >
@@ -1086,4 +1120,3 @@ defineExpose(ownExposed);
   }
 }
 </style>
-

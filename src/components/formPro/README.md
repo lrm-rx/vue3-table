@@ -64,8 +64,11 @@ const items = ref([
 | `border` | Boolean | `false` | 边框表格样式：外框 + 单元格网格线 + label 表头底色（见 §11） |
 | `compact` | Boolean | `false` | 紧凑型表单：间隔收紧、label 距离减半、校验错误 tooltip 化（见 §16） |
 | `errorTipDuration` | Number | `3` | 紧凑模式：校验错误 tooltip 自动隐藏秒数；`<=0` 表示不自动隐藏（见 §16） |
+| `alwaysShowTip` | Boolean | `false` | 无校验错误时是否始终显示 `item.tip`。默认关闭：初始隐藏，字段控件首次聚焦/点击后显示并保持；置为 `true` 恢复始终显示 |
 
 > 其余属性（`labelWidth`/`labelPosition`/`rules`/`inline`/`disabled` 等）一律透传给内部 `<el-form>`。
+>
+> `tip` 的触发范围是**字段控件根节点**（含单选组、复选组、日期、下拉及自定义 `render` / `slot` 控件），不包含 label、控件前后缀、提示/错误文案或内容区空白。点击 label 使控件聚焦时属于聚焦触发。触发状态在失焦后保持；校验错误时 tip 临时隐藏，错误消除后仅 `alwaysShowTip=true` 或已触发的字段恢复显示；`resetFields()` 会清空触发状态。
 
 ---
 
@@ -79,7 +82,7 @@ const items = ref([
 | `labelWidth` | 项级 label 宽度（`'120px'` 或数字 `120`，同 `el-form-item` 的 `label-width`），**优先级高于** el-form 的 `labelWidth`（即表单级/default 值）；`label-position="top"` 时不生效（与 el-form-item 一致）。也可用 `itemProps.labelWidth` 覆盖 |
 | `newline` | 另起一行：本项从新的一可视行开始，`span`（占位宽度）保持不变，不会被拉成全行宽；仅在其前面插入零高度的整行占位，因此不产生额外垂直间距（`border` 表格模式下该占位不绘制网格线）。条件显隐（`visible`/`visibleMethod`）隐藏时不产生空行 |
 | `rules` | 单字段校验规则 |
-| `tip` | 填写/选择提示：位于「校验错误提示」同一位置（控件下方），颜色为 success 主色调；字段未校验不通过时一直显示，校验失败则隐藏、让位给错误提示 |
+| `tip` | 填写/选择提示：位于「校验错误提示」同一位置（控件下方），颜色为 success 主色调。无校验错误时，`alwaysShowTip=true` 始终显示；默认 `false` 时在控件首次聚焦/点击后显示并保持。校验失败时隐藏、让位给错误提示，错误消除后按上述规则恢复；`resetFields()` 同时清空触发状态 |
 | `defaultValue` | 该字段固定默认值（autoFill 时优先级最高） |
 | `itemRender` | `{ name, props, options, events, fieldNames }` 渲染内置控件（ElInput/ElSelect/.../UploadPro）。`options` 支持四种形态：①静态数组 `[{label,value}]`（也支持纯字符串/数字数组 `['甲','乙']`，此时 label = value）；②函数 `(ctx)=>Option[]`（ctx.data 为当前表单数据，用于**级联联动**）；③响应式 ref（用于**后端异步返回**，数据到位自动重渲染）；④由 `optionsSource` 拉取（见 §14，走同一渲染路径，`fieldNames` 映射与字符串选项同样生效）。`fieldNames` 为选项字段名映射 `{ label, value }`（接口字段不是 label/value 时使用，如 `{ label: 'name', value: 'id' }`，见 §7）。`events` 键为组件 **emits 事件名**（如 ElInput 的 `blur`/`focus`/`input`/`change`，ElSelect 的 `change`/`visible-change`），回调接收组件 emit 的**原始参数**（如 blur 为原生 FocusEvent、change 为选中值）；仅组件声明 emits 的事件可监听（ElInput 不 emit `click` 之类）。内置 `UploadPro` 上传控件见 §12 |
 | `render(ctx, h)` | JSX 自定义渲染控件，`ctx = { value, prop, data }`（ctx 在前；h 仅在需要手写 VNode 时使用，JSX 中可省略） |
@@ -1009,4 +1012,3 @@ FormPro 内部维护一份 `formData`（为补全默认值、隐藏值保留等�
 - 紧凑模式下原生错误文案由样式隐藏，原有「错误文案 title 悬浮补全」等能力随之不参与渲染，其余能力（tip 填写提示、分组、动态显隐等）不受影响。
 
 ---
-

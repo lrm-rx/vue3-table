@@ -78,6 +78,10 @@ const props = defineProps({
   titleBold: { type: Boolean, default: false },
   // 由父级传入的「字段 prop → 当前校验错误信息」映射，用于驱动 item.tip 填写提示的显隐
   fieldErrors: { type: Object, default: () => ({}) },
+  // 表单级：无错误时始终显示 tip；默认 false 时由控件聚焦/点击触发并保持
+  alwaysShowTip: { type: Boolean, default: false },
+  // 由父级传入的「字段 prop → 已触发填写提示」映射（粘性，resetFields 时清空）
+  revealedTipFields: { type: Object, default: () => ({}) },
   // 由父级传入的「字段 prop → el-form-item 实例」映射，渲染时回填，供父级暴露
   formItemRefs: { type: Object, default: () => ({}) },
   // 边框表格样式开关：开启后在行/列单元格上追加修饰类，由 index.vue 的样式绘制边框
@@ -103,6 +107,7 @@ const emit = defineEmits([
   "toggle-all",
   "register-form-item-ref",
   "register-upload-ref",
+  "reveal-tip",
 ]);
 const slots = useSlots();
 const currentInstance = getCurrentInstance();
@@ -158,6 +163,8 @@ const entryRowIndexes = computed(() =>
 const tipRows = computed(() =>
   collectTipRows(entries.value, entryRowIndexes.value),
 );
+// 无 tip 字段时不挂行级捕获监听，避免无需求的表单承担每次聚焦/点击的事件代理开销。
+const hasTipFields = computed(() => tipRows.value.size > 0);
 
 const renderFieldControl = (item) => {
   const ctx = {
@@ -445,14 +452,48 @@ const renderErrorTip = (item) => {
   });
 };
 
+// —— 填写提示触发：仅限字段控件根节点上的聚焦或点击 ——
+// 通过当前行的捕获事件统一代理，不为每种控件单独绑定；label、前后缀、tip/错误文案及
+// 内容区空白不属于触发范围。选择弹层被 teleport 后无需再次触发：首次操作已记录粘性状态。
+const isTipControlTarget = (target, contentEl) => {
+  if (!contentEl.contains(target)) return false;
+  let node = target;
+  while (node.parentElement && node.parentElement !== contentEl) {
+    node = node.parentElement;
+  }
+  if (node.parentElement !== contentEl) return false;
+  if (node.matches(".form-pro__field-tip, .el-form-item__error")) return false;
+  if (!node.matches(".form-pro__field-control-wrap")) return true;
+  const control = node.querySelector(":scope > .form-pro__field-control");
+  return !!control && control.contains(target);
+};
+
+const revealTipFromEvent = (event) => {
+  const target = event.target;
+  const rowEl = event.currentTarget;
+  if (!(target instanceof Element) || !(rowEl instanceof Element)) return;
+  const itemEl = target.closest("[data-form-pro-tip-prop]");
+  // 只处理当前行自己的字段项；嵌套分组/嵌套表单的值由各自的 FormBlock 处理。
+  if (!itemEl || itemEl.closest(".form-pro__row") !== rowEl) return;
+  const prop = itemEl.getAttribute("data-form-pro-tip-prop");
+  if (prop == null || prop === "" || props.revealedTipFields[prop]) return;
+  const contentEl = itemEl.querySelector(":scope > .el-form-item__content");
+  if (!contentEl || !isTipControlTarget(target, contentEl)) return;
+  emit("reveal-tip", prop);
+};
+
 const renderFieldEntry = (entry, idx) => {
   const { item, span, required } = entry;
   // 填写/选择提示 tip：位于校验错误提示同一位置（控件下方），颜色为 success 主色调。
-  // 显示时机：只要当前字段未触发校验不通过（fieldErrors 中无该 prop）就一直显示；
+  // 无校验错误时：alwaysShowTip 恒显；否则需已由控件聚焦/点击触发且保持显示。
   // 一旦校验不通过则隐藏 tip，让位给 el-form-item 的错误提示。
   const tip = item.tip;
+  const hasTip = tip != null && tip !== "";
   const hasError = !!(props.fieldErrors && props.fieldErrors[item.prop]);
-  const showTip = tip != null && tip !== "" && !hasError;
+  const showTip =
+    hasTip &&
+    !hasError &&
+    (props.alwaysShowTip || !!props.revealedTipFields[item.prop]);
   const formItem = h(
     ElFormItem,
     {
@@ -467,6 +508,8 @@ const renderFieldEntry = (entry, idx) => {
       // （未配置时为 undefined，自动回退表单级）；itemProps.labelWidth 仍可覆盖
       labelWidth: item.labelWidth,
       ...item.itemProps,
+      // 内部标记：行级事件代理据此映射到字段；未配置 tip 的项不参与。
+      "data-form-pro-tip-prop": hasTip ? String(item.prop) : undefined,
     },
     {
       label: () => buildLabel(item),
@@ -581,6 +624,8 @@ const renderNestedBlock = (block) => {
       titleColon: props.titleColon,
       titleBold: props.titleBold,
       fieldErrors: props.fieldErrors,
+      alwaysShowTip: props.alwaysShowTip,
+      revealedTipFields: props.revealedTipFields,
       border: props.border,
       compact: props.compact,
       unitSlotWidth: props.unitSlotWidth,
@@ -597,6 +642,7 @@ const renderNestedBlock = (block) => {
       onRegisterFormItemRef: (prop, el) =>
         emit("register-form-item-ref", prop, el),
       onRegisterUploadRef: (prop, el) => emit("register-upload-ref", prop, el),
+      onRevealTip: (prop) => emit("reveal-tip", prop),
     },
     slots,
   );
@@ -684,6 +730,8 @@ const render = () => {
     <ElRow
       gutter={props.gutter}
       class={{ "form-pro__row": true, "form-pro__row--border": props.border }}
+      onPointerdownCapture={hasTipFields.value ? revealTipFromEvent : undefined}
+      onFocusinCapture={hasTipFields.value ? revealTipFromEvent : undefined}
     >
       {colNodes}
     </ElRow>

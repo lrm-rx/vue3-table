@@ -16,6 +16,22 @@ const globalConfig = {
 const mountFormPro = (props = {}, opts = {}) =>
   mount(FormPro, { props, global: globalConfig, ...opts });
 
+// tip 显隐用例共用助手：通过内部标记定位字段项，并从 ElForm 的 validate 事件缝驱动错误态。
+const tipItem = (wrapper, prop) =>
+  wrapper
+    .findAll("[data-form-pro-tip-prop]")
+    .find((item) => item.attributes("data-form-pro-tip-prop") === prop);
+const hasTip = (wrapper, prop) => {
+  const item = tipItem(wrapper, prop);
+  return !!item && item.find(".form-pro__field-tip").exists();
+};
+const fail = (wrapper, prop, msg) =>
+  wrapper
+    .findComponent({ name: "ElForm" })
+    .vm.$emit("validate", prop, false, msg || `${prop} 必填`);
+const pass = (wrapper, prop) =>
+  wrapper.findComponent({ name: "ElForm" }).vm.$emit("validate", prop, true, "");
+
 describe("FormPro 配置式表单", () => {
   it("el-form 属性透传：labelWidth / rules / disabled 到达 el-form", async () => {
     const rules = { name: [{ required: true }] };
@@ -1979,6 +1995,7 @@ describe("FormPro 配置式表单", () => {
       const wrapper = mountFormPro({
         modelValue: { name: "" },
         border: true,
+        alwaysShowTip: true,
         items: [
           {
             prop: "name",
@@ -1994,6 +2011,295 @@ describe("FormPro 配置式表单", () => {
       expect(tip.text()).toContain("请输入真实姓名");
     });
   });
+
+  // ===================== 填写提示 tip：按需显示与触发范围 =====================
+    it("默认不显示；仅控件根节点点击/聚焦触发，label、前后缀、内容区空白不触发，且同字段只上报一次", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { name: "", price: "" },
+        items: [
+          {
+            prop: "name",
+            label: "姓名",
+            tip: "姓名提示",
+            itemRender: { name: "ElInput" },
+          },
+          {
+            prop: "price",
+            label: "价格",
+            tip: "价格提示",
+            prefix: "￥",
+            suffix: "元",
+            itemRender: { name: "ElInput" },
+          },
+          {
+            prop: "plain",
+            label: "无提示",
+            itemRender: { name: "ElInput" },
+          },
+        ],
+      });
+      await flushPromises();
+      expect(wrapper.findAll(".form-pro__field-tip")).toHaveLength(0);
+      expect(
+        wrapper
+          .findAll("[data-form-pro-tip-prop]")
+          .map((item) => item.attributes("data-form-pro-tip-prop")),
+      ).toEqual(["name", "price"]);
+
+      const nameItem = tipItem(wrapper, "name");
+      const priceItem = tipItem(wrapper, "price");
+      await nameItem.find(".el-form-item__label").trigger("pointerdown");
+      await nameItem.find(".el-form-item__content").trigger("pointerdown");
+      await priceItem.find(".form-pro__field-prefix").trigger("pointerdown");
+      await priceItem.find(".form-pro__field-suffix").trigger("pointerdown");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(false);
+      expect(hasTip(wrapper, "price")).toBe(false);
+
+      const block = wrapper.findComponent(FormBlock);
+      const nameInput = nameItem.find("input");
+      await nameInput.trigger("pointerdown");
+      await nextTick();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      expect(block.emitted("reveal-tip")).toEqual([["name"]]);
+
+      // 同字段后续再点击、聚焦，不重复 emit；失焦不隐藏。
+      await nameInput.trigger("pointerdown");
+      await nameInput.trigger("focusin");
+      await nameInput.trigger("focusout");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      expect(block.emitted("reveal-tip")).toHaveLength(1);
+
+      await priceItem.find(".form-pro__field-control input").trigger("pointerdown");
+      await flushPromises();
+      expect(hasTip(wrapper, "price")).toBe(true);
+      expect(block.emitted("reveal-tip")).toEqual([["name"], ["price"]]);
+      wrapper.unmount();
+    });
+
+    it("统一覆盖单选、复选、日期、下拉、自定义 render 与插槽控件", async () => {
+      const wrapper = mountFormPro(
+        {
+          modelValue: { gender: "", hobbies: [], birthday: "", city: "" },
+          items: [
+            {
+              prop: "gender",
+              label: "性别",
+              tip: "单选提示",
+              itemRender: { name: "ElRadioGroup", options: ["男", "女"] },
+            },
+            {
+              prop: "hobbies",
+              label: "爱好",
+              tip: "复选提示",
+              itemRender: { name: "ElCheckboxGroup", options: ["阅读", "运动"] },
+            },
+            {
+              prop: "birthday",
+              label: "生日",
+              tip: "日期提示",
+              itemRender: { name: "ElDatePicker", props: { type: "date" } },
+            },
+            {
+              prop: "city",
+              label: "城市",
+              tip: "下拉提示",
+              itemRender: {
+                name: "ElSelect",
+                options: [{ label: "广州", value: "gz" }],
+              },
+            },
+            {
+              prop: "custom",
+              label: "自定义",
+              tip: "自定义提示",
+              render: (ctx, h) =>
+                h("button", { type: "button", class: "custom-tip-control" }, "自定义"),
+            },
+            { prop: "slotField", label: "插槽", tip: "插槽提示", slot: "tipSlot" },
+          ],
+        },
+        {
+          slots: {
+            tipSlot: () => h("textarea", { class: "slot-tip-control" }),
+          },
+        },
+      );
+      await flushPromises();
+      expect(wrapper.findAll(".form-pro__field-tip")).toHaveLength(0);
+
+      // 键盘聚焦链路：原生 radio 的 focusin 冒泡到行级代理。
+      await tipItem(wrapper, "gender")
+        .find('input[type="radio"]')
+        .trigger("focusin");
+      await flushPromises();
+      expect(hasTip(wrapper, "gender")).toBe(true);
+
+      // 点击链路：各复合控件的根节点/内部可点击节点均可。
+      await tipItem(wrapper, "hobbies").find(".el-checkbox").trigger("pointerdown");
+      await tipItem(wrapper, "city").find(".el-select").trigger("pointerdown");
+      await tipItem(wrapper, "custom").find(".custom-tip-control").trigger("pointerdown");
+      await flushPromises();
+      expect(hasTip(wrapper, "hobbies")).toBe(true);
+      expect(hasTip(wrapper, "city")).toBe(true);
+      expect(hasTip(wrapper, "custom")).toBe(true);
+
+      await tipItem(wrapper, "birthday").find("input").trigger("focusin");
+      await tipItem(wrapper, "slotField")
+        .find(".slot-tip-control")
+        .trigger("focusin");
+      await flushPromises();
+      expect(hasTip(wrapper, "birthday")).toBe(true);
+      expect(hasTip(wrapper, "slotField")).toBe(true);
+      wrapper.unmount();
+    });
+
+    it("alwaysShowTip 默认 false；开启后全部显示，关闭后仅保留已触发字段", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { name: "", gender: "" },
+        items: [
+          { prop: "name", label: "姓名", tip: "姓名提示", itemRender: { name: "ElInput" } },
+          { prop: "gender", label: "性别", tip: "性别提示", itemRender: { name: "ElInput" } },
+        ],
+      });
+      await flushPromises();
+      expect(wrapper.props("alwaysShowTip")).toBe(false);
+      expect(wrapper.findAll(".form-pro__field-tip")).toHaveLength(0);
+
+      await tipItem(wrapper, "name").find("input").trigger("focusin");
+      await wrapper.setProps({ alwaysShowTip: true });
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      expect(hasTip(wrapper, "gender")).toBe(true);
+
+      await wrapper.setProps({ alwaysShowTip: false });
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      expect(hasTip(wrapper, "gender")).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("嵌套分组字段共享 alwaysShowTip 与交互触发状态", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { outer: "", inner: "", untouched: "" },
+        items: [
+          {
+            group: true,
+            title: "外层",
+            children: [
+              { prop: "outer", label: "外层字段", tip: "外层提示", itemRender: { name: "ElInput" } },
+              {
+                group: true,
+                title: "内层",
+                children: [
+                  { prop: "inner", label: "内层字段", tip: "内层提示", itemRender: { name: "ElInput" } },
+                  { prop: "untouched", label: "未操作", tip: "未操作提示", itemRender: { name: "ElInput" } },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      await flushPromises();
+      expect(wrapper.findAll(".form-pro__field-tip")).toHaveLength(0);
+      await tipItem(wrapper, "outer").find("input").trigger("focusin");
+      await flushPromises();
+      expect(hasTip(wrapper, "outer")).toBe(true);
+      expect(hasTip(wrapper, "inner")).toBe(false);
+
+      await tipItem(wrapper, "inner").find("input").trigger("pointerdown");
+      await flushPromises();
+      expect(hasTip(wrapper, "inner")).toBe(true);
+
+      await wrapper.setProps({ alwaysShowTip: true });
+      await flushPromises();
+      expect(hasTip(wrapper, "untouched")).toBe(true);
+      await wrapper.setProps({ alwaysShowTip: false });
+      await flushPromises();
+      expect(hasTip(wrapper, "outer")).toBe(true);
+      expect(hasTip(wrapper, "inner")).toBe(true);
+      expect(hasTip(wrapper, "untouched")).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("校验错误优先隐藏 tip；错误消除恢复原显隐依据；resetFields 清空触发状态", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { name: "", age: "" },
+        items: [
+          { prop: "name", label: "姓名", tip: "姓名提示", itemRender: { name: "ElInput" } },
+          { prop: "age", label: "年龄", tip: "年龄提示", itemRender: { name: "ElInput" } },
+        ],
+      });
+      await flushPromises();
+      await tipItem(wrapper, "name").find("input").trigger("focusin");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+
+      fail(wrapper, "name", "姓名必填");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(false);
+      pass(wrapper, "name");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+
+      // 未触发过的字段即便经历校验失败/通过，也不能因清除错误而显示。
+      fail(wrapper, "age");
+      pass(wrapper, "age");
+      await flushPromises();
+      expect(hasTip(wrapper, "age")).toBe(false);
+
+      fail(wrapper, "name");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(false);
+      wrapper.vm.clearValidate("name");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+
+      wrapper.vm.resetFields();
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(false);
+      expect(hasTip(wrapper, "age")).toBe(false);
+
+      // alwaysShowTip 开启时错误仍优先；重置后回到始终显示。
+      await wrapper.setProps({ alwaysShowTip: true });
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      fail(wrapper, "name");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(false);
+      pass(wrapper, "name");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      wrapper.vm.resetFields();
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      wrapper.unmount();
+    });
+
+    it("移除 tip 配置时清理触发状态，重新配置后仍需重新聚焦/点击", async () => {
+      const withTip = [
+        { prop: "name", label: "姓名", tip: "姓名提示", itemRender: { name: "ElInput" } },
+        { prop: "age", label: "年龄", itemRender: { name: "ElInput" } },
+      ];
+      const withoutTip = [
+        { prop: "name", label: "姓名", itemRender: { name: "ElInput" } },
+        { prop: "age", label: "年龄", itemRender: { name: "ElInput" } },
+      ];
+      const wrapper = mountFormPro({ modelValue: { name: "", age: "" }, items: withTip });
+      await flushPromises();
+      await tipItem(wrapper, "name").find("input").trigger("focusin");
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+
+      await wrapper.setProps({ items: withoutTip });
+      await flushPromises();
+      expect(tipItem(wrapper, "name")).toBeUndefined();
+      await wrapper.setProps({ items: withTip });
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(false);
+      wrapper.unmount();
+    });
 
   // ===================== 运行时动态配置：实例方法增删改 items =====================
   describe("运行时动态配置：addItems / removeItems / updateItems", () => {
@@ -2890,6 +3196,7 @@ describe("FormPro 配置式表单", () => {
         modelValue: { name: "" },
         compact: true,
         errorTipDuration: 0,
+        alwaysShowTip: true,
         items: [
           {
             prop: "name",
@@ -3411,6 +3718,7 @@ describe("FormPro 树形嵌套分组", () => {
         modelValue: { a: "A值" },
         border: true,
         compact: true,
+        alwaysShowTip: true,
         items: [
           {
             group: true,

@@ -34,4 +34,29 @@ describe("FormProDemo 页面级：原生事件演示", () => {
     await flushPromises();
     expect(wrapper.html()).toContain("blur（公司名称）");
   });
+
+  it("alwaysShowTip 开关：默认不显示填写提示，开启后全部显示，再关闭全部收起", async () => {
+    const wrapper = mount(FormProDemo, {
+      global: {
+        plugins: [[ElementPlus, { locale: zhCn }]],
+        components: { ...ElementPlusIconsVue },
+        mocks: { $message: { success: vi.fn(), error: vi.fn() } },
+      },
+    });
+    await flushPromises();
+    expect(wrapper.findAll(".form-pro__field-tip")).toHaveLength(0);
+    const toggle = wrapper
+      .findAllComponents({ name: "ElSwitch" })
+      .find((item) => item.classes().includes("always-show-tip-switch"));
+    expect(toggle).toBeTruthy();
+
+    toggle.vm.$emit("update:modelValue", true);
+    await flushPromises();
+    expect(wrapper.findAll(".form-pro__field-tip").length).toBeGreaterThan(0);
+
+    toggle.vm.$emit("update:modelValue", false);
+    await flushPromises();
+    expect(wrapper.findAll(".form-pro__field-tip")).toHaveLength(0);
+    wrapper.unmount();
+  });
 });
