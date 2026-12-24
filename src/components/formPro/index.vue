@@ -109,6 +109,7 @@ const props = defineProps({
   errorTipDuration: { type: Number, default: 3 },
   // 无校验错误时是否始终显示 item.tip。默认 false：初始隐藏，字段控件首次聚焦/点击后
   // 显示并保持；校验错误时始终隐藏 tip，错误消除后按本开关/触发状态恢复。
+  // item.alwaysShowTip 优先于本表单级开关；项级未配置时继承此值。
   alwaysShowTip: { type: Boolean, default: false },
 });
 

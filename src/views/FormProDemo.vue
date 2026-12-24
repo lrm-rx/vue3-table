@@ -258,6 +258,8 @@ const items = ref([
     labelWidth: "140px",
     titlePrefixTip: "请输入真实姓名",
     tip: "请输入 2-20 位字符的真实姓名（modelModifiers.trim：回写自动去首尾空格）",
+    // 项级 alwaysShowTip=true：优先级高于表单级，工具栏开关关闭时仍始终显示
+    alwaysShowTip: true,
     // v-model 修饰符：配置式渲染无法写 v-model.trim，用 modelModifiers 声明
     modelModifiers: { trim: true },
     itemRender: {
@@ -413,6 +415,8 @@ const items = ref([
     ],
     // 长 tip 演示：空间不足时单行省略为 …，鼠标悬浮可通过原生 title 查看完整提示文本
     tip: "请输入可正常接收邮件的有效邮箱地址，该邮箱将用于接收账户激活链接、密码重置邮件以及各类系统重要通知，请务必填写准确并保持可正常访问",
+    // 项级 alwaysShowTip=false：优先级高于表单级，工具栏开关开启时也需先聚焦/点击才显示
+    alwaysShowTip: false,
     itemRender: { name: "ElInput", props: { placeholder: "请输入邮箱" } },
   },
   // 折叠表单：folding 项默认收起，由 collapseNode 控制展开/收起
@@ -855,7 +859,8 @@ const toggleEmailRequired = () => {
       </span>
       <el-switch v-model="alwaysShowTip" class="always-show-tip-switch" />
       <span style="font-size: 13px; color: #606266">
-        始终显示填写提示（alwaysShowTip）：当前 <b>{{ alwaysShowTip }}</b>
+        表单级始终显示填写提示（alwaysShowTip，单项可覆盖）：当前
+        <b>{{ alwaysShowTip }}</b>
       </span>
       <span style="font-size: 13px; color: #606266">隐藏字段提交值（hiddenValue）：</span>
       <el-radio-group v-model="hiddenValueType" size="small">

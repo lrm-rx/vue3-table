@@ -2180,6 +2180,123 @@ describe("FormPro 配置式表单", () => {
       wrapper.unmount();
     });
 
+    it("配置项 alwaysShowTip 优先于表单级：单项 true/false 双向覆盖，嵌套分组同样生效", async () => {
+      const wrapper = mountFormPro({
+        modelValue: {
+          forcedOn: "",
+          inherited: "",
+          forcedOff: "",
+          nullable: "",
+          nestedForcedOn: "",
+          nestedInherited: "",
+        },
+        items: [
+          {
+            prop: "forcedOn",
+            label: "强制显示",
+            tip: "强制显示提示",
+            alwaysShowTip: true,
+            itemRender: { name: "ElInput" },
+          },
+          {
+            prop: "inherited",
+            label: "继承表单级",
+            tip: "继承提示",
+            itemRender: { name: "ElInput" },
+          },
+          {
+            prop: "forcedOff",
+            label: "强制按需显示",
+            tip: "强制按需提示",
+            alwaysShowTip: false,
+            itemRender: { name: "ElInput" },
+          },
+          {
+            prop: "nullable",
+            label: "空值继承",
+            tip: "空值继承提示",
+            alwaysShowTip: null,
+            itemRender: { name: "ElInput" },
+          },
+          {
+            group: true,
+            title: "嵌套分组",
+            children: [
+              {
+                prop: "nestedForcedOn",
+                label: "嵌套强制显示",
+                tip: "嵌套强制显示提示",
+                alwaysShowTip: true,
+                itemRender: { name: "ElInput" },
+              },
+              {
+                prop: "nestedInherited",
+                label: "嵌套继承",
+                tip: "嵌套继承提示",
+                itemRender: { name: "ElInput" },
+              },
+            ],
+          },
+        ],
+      });
+      await flushPromises();
+      // 表单级 false：项级 true 强制显示，false / 继承项保持按需显示。
+      expect(hasTip(wrapper, "forcedOn")).toBe(true);
+      expect(hasTip(wrapper, "nestedForcedOn")).toBe(true);
+      expect(hasTip(wrapper, "inherited")).toBe(false);
+      expect(hasTip(wrapper, "forcedOff")).toBe(false);
+      expect(hasTip(wrapper, "nullable")).toBe(false);
+      expect(hasTip(wrapper, "nestedInherited")).toBe(false);
+
+      // 表单级 true：项级 false 仍强制按需显示，其余继承项恢复始终显示。
+      await wrapper.setProps({ alwaysShowTip: true });
+      await flushPromises();
+      expect(hasTip(wrapper, "forcedOn")).toBe(true);
+      expect(hasTip(wrapper, "inherited")).toBe(true);
+      expect(hasTip(wrapper, "forcedOff")).toBe(false);
+      expect(hasTip(wrapper, "nullable")).toBe(true);
+      expect(hasTip(wrapper, "nestedForcedOn")).toBe(true);
+      expect(hasTip(wrapper, "nestedInherited")).toBe(true);
+
+      // 项级 false 的字段聚焦后按需显示；切回表单级 false 后已触发字段保持显示。
+      await tipItem(wrapper, "forcedOff").find("input").trigger("focusin");
+      await wrapper.setProps({ alwaysShowTip: false });
+      await flushPromises();
+      expect(hasTip(wrapper, "forcedOn")).toBe(true);
+      expect(hasTip(wrapper, "nestedForcedOn")).toBe(true);
+      expect(hasTip(wrapper, "forcedOff")).toBe(true);
+      expect(hasTip(wrapper, "inherited")).toBe(false);
+      expect(hasTip(wrapper, "nullable")).toBe(false);
+      expect(hasTip(wrapper, "nestedInherited")).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("运行时 updateItems 修改配置项 alwaysShowTip 立即生效并覆盖表单级", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { name: "", age: "" },
+        items: [
+          { prop: "name", label: "姓名", tip: "姓名提示", alwaysShowTip: true, itemRender: { name: "ElInput" } },
+          { prop: "age", label: "年龄", tip: "年龄提示", itemRender: { name: "ElInput" } },
+        ],
+      });
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      expect(hasTip(wrapper, "age")).toBe(false);
+
+      wrapper.vm.updateItems("name", { alwaysShowTip: false });
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(false);
+      await wrapper.setProps({ alwaysShowTip: true });
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(false);
+      expect(hasTip(wrapper, "age")).toBe(true);
+
+      wrapper.vm.updateItems("name", { alwaysShowTip: true });
+      await flushPromises();
+      expect(hasTip(wrapper, "name")).toBe(true);
+      wrapper.unmount();
+    });
+
     it("嵌套分组字段共享 alwaysShowTip 与交互触发状态", async () => {
       const wrapper = mountFormPro({
         modelValue: { outer: "", inner: "", untouched: "" },

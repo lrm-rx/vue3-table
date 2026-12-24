@@ -35,7 +35,7 @@ describe("FormProDemo 页面级：原生事件演示", () => {
     expect(wrapper.html()).toContain("blur（公司名称）");
   });
 
-  it("alwaysShowTip 开关：默认不显示填写提示，开启后全部显示，再关闭全部收起", async () => {
+  it("alwaysShowTip 开关：默认仅项级 true 显示，开启后继承项显示、项级 false 仍隐藏", async () => {
     const wrapper = mount(FormProDemo, {
       global: {
         plugins: [[ElementPlus, { locale: zhCn }]],
@@ -44,7 +44,14 @@ describe("FormProDemo 页面级：原生事件演示", () => {
       },
     });
     await flushPromises();
-    expect(wrapper.findAll(".form-pro__field-tip")).toHaveLength(0);
+    const tipOf = (prop) =>
+      wrapper.find(
+        `[data-form-pro-tip-prop="${prop}"] .form-pro__field-tip`,
+      );
+    // 姓名项配置 alwaysShowTip:true，表单级默认 false 时仍显示。
+    expect(tipOf("name").exists()).toBe(true);
+    expect(tipOf("age").exists()).toBe(false);
+    expect(tipOf("email").exists()).toBe(false);
     const toggle = wrapper
       .findAllComponents({ name: "ElSwitch" })
       .find((item) => item.classes().includes("always-show-tip-switch"));
@@ -52,11 +59,16 @@ describe("FormProDemo 页面级：原生事件演示", () => {
 
     toggle.vm.$emit("update:modelValue", true);
     await flushPromises();
-    expect(wrapper.findAll(".form-pro__field-tip").length).toBeGreaterThan(0);
+    // 开启表单级后，继承项显示；邮箱项配置 false，仍保持按需显示。
+    expect(tipOf("name").exists()).toBe(true);
+    expect(tipOf("age").exists()).toBe(true);
+    expect(tipOf("email").exists()).toBe(false);
 
     toggle.vm.$emit("update:modelValue", false);
     await flushPromises();
-    expect(wrapper.findAll(".form-pro__field-tip")).toHaveLength(0);
+    expect(tipOf("name").exists()).toBe(true);
+    expect(tipOf("age").exists()).toBe(false);
+    expect(tipOf("email").exists()).toBe(false);
     wrapper.unmount();
   });
 });

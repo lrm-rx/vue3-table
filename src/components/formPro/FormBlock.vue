@@ -485,15 +485,17 @@ const revealTipFromEvent = (event) => {
 const renderFieldEntry = (entry, idx) => {
   const { item, span, required } = entry;
   // 填写/选择提示 tip：位于校验错误提示同一位置（控件下方），颜色为 success 主色调。
-  // 无校验错误时：alwaysShowTip 恒显；否则需已由控件聚焦/点击触发且保持显示。
+  // 无校验错误时：有效 alwaysShowTip 为真则恒显，否则需已由控件聚焦/点击触发并保持。
+  // item.alwaysShowTip 优先于表单级 alwaysShowTip；未配置时继承表单级。
   // 一旦校验不通过则隐藏 tip，让位给 el-form-item 的错误提示。
   const tip = item.tip;
   const hasTip = tip != null && tip !== "";
   const hasError = !!(props.fieldErrors && props.fieldErrors[item.prop]);
+  const alwaysShowTip = item.alwaysShowTip ?? props.alwaysShowTip;
   const showTip =
     hasTip &&
     !hasError &&
-    (props.alwaysShowTip || !!props.revealedTipFields[item.prop]);
+    (alwaysShowTip || !!props.revealedTipFields[item.prop]);
   const formItem = h(
     ElFormItem,
     {
