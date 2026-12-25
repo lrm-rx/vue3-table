@@ -246,3 +246,133 @@ describe("formatEditOptionValue（未命中选项时的展示文本）", () => {
     expect(formatEditOptionValue(circular)).toBe("[object Object]");
   });
 });
+
+describe("normalizeEditOptions 缓存（ElSelectV2 大列表性能）", () => {
+  it("重复调用返回同一缓存数组；标准对象数组零拷贝复用原数组", () => {
+    const strings = ["甲", "乙", "丙"];
+    const first = normalizeEditOptions(strings);
+    expect(normalizeEditOptions(strings)).toBe(first);
+    expect(normalizeEditOptions(strings)).toBe(first);
+
+    const objects = [
+      { label: "甲", value: "a" },
+      { label: "乙", value: "b" },
+    ];
+    expect(normalizeEditOptions(objects)).toBe(objects);
+    expect(normalizeEditOptions(objects)).toBe(objects);
+  });
+
+  it("原地 push / 替换项 / 修改字段时缓存失效并重新归一化", () => {
+    const raw = [
+      { name: "甲", code: "a" },
+      { name: "乙", code: "b" },
+    ];
+    const keys = { label: "name", value: "code" };
+    const first = normalizeEditOptions(raw, keys);
+    expect(first.map((o) => o.label)).toEqual(["甲", "乙"]);
+    expect(first[0]).not.toBe(raw[0]);
+
+    raw[0].name = "甲甲";
+    const afterField = normalizeEditOptions(raw, keys);
+    expect(afterField).not.toBe(first);
+    expect(afterField.map((o) => o.label)).toEqual(["甲甲", "乙"]);
+
+    raw.push({ name: "丙", code: "c" });
+    expect(normalizeEditOptions(raw, keys).map((o) => o.value)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+
+    raw[1] = { name: "乙乙", code: "b2" };
+    expect(normalizeEditOptions(raw, keys).map((o) => o.label)).toEqual([
+      "甲甲",
+      "乙乙",
+      "丙",
+    ]);
+  });
+
+  it("标量数组 push / 替换 / 排序后缓存失效", () => {
+    const raw = ["甲", "乙"];
+    const first = normalizeEditOptions(raw);
+    expect(first.map((o) => o.value)).toEqual(["甲", "乙"]);
+    raw.push("丙");
+    expect(normalizeEditOptions(raw).map((o) => o.value)).toEqual([
+      "甲",
+      "乙",
+      "丙",
+    ]);
+    raw[0] = "甲甲";
+    expect(normalizeEditOptions(raw).map((o) => o.value)).toEqual([
+      "甲甲",
+      "乙",
+      "丙",
+    ]);
+    raw.reverse();
+    expect(normalizeEditOptions(raw).map((o) => o.value)).toEqual([
+      "丙",
+      "乙",
+      "甲甲",
+    ]);
+  });
+
+  it("不同字段映射签名缓存互不干扰", () => {
+    const raw = [{ name: "甲", code: "a", label: "L", value: "V" }];
+    const byDefault = normalizeEditOptions(raw);
+    const byCustom = normalizeEditOptions(raw, { label: "name", value: "code" });
+    expect(byDefault[0]).toMatchObject({ label: "L", value: "V" });
+    expect(byCustom[0]).toMatchObject({ label: "甲", value: "a" });
+    // 再次使用默认映射仍命中原缓存
+    expect(normalizeEditOptions(raw)).toBe(byDefault);
+    expect(normalizeEditOptions(raw, { label: "name", value: "code" })).toBe(
+      byCustom,
+    );
+  });
+
+  it("选项 props 引用变化时缓存失效；零拷贝数组原地改字段直接反映", () => {
+    const raw = [{ name: "甲", code: "a", props: { disabled: true } }];
+    const keys = { label: "name", value: "code" };
+    const first = normalizeEditOptions(raw, keys);
+    expect(first[0].props).toEqual({ disabled: true });
+    raw[0].props = { disabled: false };
+    const second = normalizeEditOptions(raw, keys);
+    expect(second[0].props).toEqual({ disabled: false });
+    expect(second).not.toBe(first);
+
+    const standard = [
+      { label: "甲", value: "a" },
+      { label: "乙", value: "b" },
+    ];
+    const copyRef = normalizeEditOptions(standard);
+    expect(copyRef).toBe(standard);
+    standard[0].label = "甲甲";
+    expect(normalizeEditOptions(standard)[0].label).toBe("甲甲");
+  });
+
+  it("含空项的混合数组缓存校验使用原始下标映射，变更后可正确重建", () => {
+    const raw = [
+      null,
+      "甲",
+      { label: "乙", value: "b", disabled: true },
+      undefined,
+    ];
+    const first = normalizeEditOptions(raw);
+    expect(first.map((o) => o.value)).toEqual(["甲", "b"]);
+    // 标准对象项直接复用（disabled 变更实时生效）
+    raw[2].disabled = false;
+    const second = normalizeEditOptions(raw);
+    expect(second).toBe(first);
+    expect(second[1].disabled).toBe(false);
+    // 原始下标对应标量项被替换 → 失效重建
+    raw[1] = "丙";
+    const third = normalizeEditOptions(raw);
+    expect(third.map((o) => o.value)).toEqual(["丙", "b"]);
+    // 原为 null 的项新增合法值 → 失效重建
+    raw[0] = "新增";
+    expect(normalizeEditOptions(raw).map((o) => o.value)).toEqual([
+      "新增",
+      "丙",
+      "b",
+    ]);
+  });
+});

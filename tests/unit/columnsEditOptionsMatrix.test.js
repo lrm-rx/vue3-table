@@ -656,3 +656,60 @@ function vnodeText(vnode) {
   }
   return "";
 }
+
+describe("编辑选项矩阵：ElSelectV2 × 选项形态（复用同一套归一化）", () => {
+  const makeV2Column = (form, multiple = false) => ({
+    field: "f",
+    title: "字段",
+    editRender: {
+      name: "ElSelectV2",
+      ...(multiple ? { props: { multiple: true } } : {}),
+      ...(form.fieldNames ? { fieldNames: form.fieldNames } : {}),
+    },
+  });
+
+  FORMS.forEach((form) => {
+    it(`ElSelectV2 × ${form.label}`, () => {
+      const { cols } = build([makeV2Column(form)], {
+        editOptions: { f: form.options },
+        editOptionKeys: form.globalKeys || {},
+      });
+      const col = cols[0];
+      const vnode = col.slots.edit(
+        scopeFor("f", { id: 1, f: form.expected[0].value }),
+      );
+      expect(nameOf(vnode)).toBe("ElSelectV2");
+      // ElSelectV2 不走子节点，统一经 options prop 传入
+      expect(vnode.children).toBeNull();
+      expect(
+        vnode.props.options.map((o) => ({ label: o.label, value: o.value })),
+      ).toEqual(form.expected);
+      expect(vnode.props.props).toEqual({
+        label: "label",
+        value: "value",
+        disabled: "disabled",
+      });
+      expect(typeof vnode.props.onVnodeMounted).toBe("function");
+      // 非编辑态 label 回退与 ElSelect 一致
+      const fallback = col.slots.default(
+        scopeFor("f", { id: 1, f: form.expected[1].value }),
+      );
+      expect(vnodeText(fallback)).toBe(String(form.expected[1].label));
+    });
+
+    it(`ElSelectV2(multiple) × ${form.label}`, () => {
+      const { cols } = build([makeV2Column(form, true)], {
+        editOptions: { f: form.options },
+        editOptionKeys: form.globalKeys || {},
+      });
+      const vnode = cols[0].slots.edit(
+        scopeFor("f", { id: 1, f: form.expected[0].value }),
+      );
+      expect(nameOf(vnode)).toBe("ElSelectV2");
+      expect(vnode.props.multiple).toBe(true);
+      expect(
+        vnode.props.options.map((o) => ({ label: o.label, value: o.value })),
+      ).toEqual(form.expected);
+    });
+  });
+});

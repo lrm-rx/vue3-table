@@ -720,4 +720,339 @@ describe("真实 vxe-grid + Element Plus：编辑选项端到端", () => {
     expect(rows[0].role).toBe("c");
     expect(cellText(0, 0)).toBe("丙");
   });
+
+  it("ElSelectV2 字符串选项：点击单元格自动展开下拉、选择后写回 row 并回显", async () => {
+    const rows = [{ id: 1, name: "张三", dept: "研发部" }];
+    const { wrapper, getChanged } = await mountRealTable({
+      columns: [
+        { field: "name", title: "姓名" },
+        { field: "dept", title: "部门", editRender: { name: "ElSelectV2" } },
+      ],
+      data: rows,
+      editOptions: { dept: ["研发部", "产品部", "设计部"] },
+    });
+
+    expect(cellText(0, 1)).toBe("研发部");
+
+    await clickCell(0, 1);
+    await waitForSelectOptions(["研发部", "产品部", "设计部"]);
+    // 真实 ElSelectV2 渲染（options prop 传入归一化后的对象数组）
+    const v2 = wrapper.findComponent({ name: "ElSelectV2" });
+    expect(v2.exists()).toBe(true);
+    expect(v2.props("options").map((o) => o.value)).toEqual([
+      "研发部",
+      "产品部",
+      "设计部",
+    ]);
+
+    await clickSelectOption("产品部");
+    expect(getChanged()).toBe(true);
+    // 尚未关闭编辑态：row 仍是旧值（说明选择后编辑态未被误清除）
+    expect(rows[0].dept).toBe("研发部");
+    expect(editChangeEvents(wrapper)).toHaveLength(0);
+
+    await closeEdit(wrapper);
+    expect(rows[0].dept).toBe("产品部");
+    expect(editChangeEvents(wrapper)[0][0]).toMatchObject({
+      field: "dept",
+      value: "产品部",
+      cellValue: "研发部",
+    });
+    expect(cellText(0, 1)).toBe("产品部");
+    expect(wrapper.vm.getFullData()[0].dept).toBe("产品部");
+  });
+
+  it("ElSelectV2 + editOptionKeys 自定义字段：非编辑态显示映射 label，选择后写回原始 value", async () => {
+    const rows = [{ id: 1, role: "admin" }];
+    const { wrapper } = await mountRealTable({
+      columns: [
+        { field: "role", title: "角色", editRender: { name: "ElSelectV2" } },
+      ],
+      data: rows,
+      editOptions: {
+        role: [
+          { name: "管理员", code: "admin" },
+          { name: "访客", code: "viewer" },
+        ],
+      },
+      editOptionKeys: { label: "name", value: "code" },
+    });
+
+    expect(cellText(0, 0)).toBe("管理员");
+
+    await clickCell(0, 0);
+    await waitForSelectOptions(["管理员", "访客"]);
+    await clickSelectOption("访客");
+    await closeEdit(wrapper);
+    expect(rows[0].role).toBe("viewer");
+    expect(cellText(0, 0)).toBe("访客");
+    expect(editChangeEvents(wrapper)[0][0]).toMatchObject({
+      field: "role",
+      value: "viewer",
+      cellValue: "admin",
+    });
+  });
+
+  it("ElSelectV2 原生写法：editRender.props.options + props 字段映射，归一化后照常工作", async () => {
+    const rows = [{ id: 1, level: "a" }];
+    const { wrapper } = await mountRealTable({
+      columns: [
+        {
+          field: "level",
+          title: "级别",
+          editRender: {
+            name: "ElSelectV2",
+            props: {
+              options: [
+                { name: "初级", code: "a", off: false },
+                { name: "高级", code: "b", off: true },
+                { name: "专家", code: "c", off: false },
+              ],
+              props: { label: "name", value: "code", disabled: "off" },
+            },
+          },
+        },
+      ],
+      data: rows,
+    });
+
+    expect(cellText(0, 0)).toBe("初级");
+
+    await clickCell(0, 0);
+    await waitForSelectOptions(["初级", "高级", "专家"]);
+    await clickSelectOption("专家");
+    await closeEdit(wrapper);
+    expect(rows[0].level).toBe("c");
+    expect(cellText(0, 0)).toBe("专家");
+  });
+
+  it("ElSelectV2 多选（字符串选项）：勾选后写回数组，并按数组回显", async () => {
+    const rows = [{ id: 1, skills: ["前端"] }];
+    const { wrapper, getChanged } = await mountRealTable({
+      columns: [
+        {
+          field: "skills",
+          title: "技能",
+          editRender: {
+            name: "ElSelectV2",
+            props: { multiple: true, collapseTags: true },
+          },
+        },
+      ],
+      data: rows,
+      editOptions: { skills: ["前端", "后端", "测试"] },
+    });
+
+    expect(cellText(0, 0)).toBe("前端");
+
+    await clickCell(0, 0);
+    await waitForSelectOptions(["前端", "后端", "测试"]);
+    await clickSelectOption("测试");
+    expect(getChanged()).toBe(true);
+    expect(rows[0].skills).toEqual(["前端"]);
+
+    await closeEdit(wrapper);
+    expect(rows[0].skills).toEqual(["前端", "测试"]);
+    expect(editChangeEvents(wrapper)[0][0]).toMatchObject({
+      field: "skills",
+      value: ["前端", "测试"],
+      cellValue: ["前端"],
+    });
+    const text = cellText(0, 0);
+    expect(text).toContain("前端");
+    expect(text).toContain("测试");
+    expect(text).not.toContain("后端");
+  });
+
+  it("alwaysEdit + ElSelectV2：常驻渲染，选择后经 blur 写回 row", async () => {
+    const rows = [{ id: 1, dept: "研发部" }];
+    const { wrapper, getChanged } = await mountRealTable({
+      columns: [
+        {
+          field: "dept",
+          title: "部门",
+          editRender: { name: "ElSelectV2", props: { placeholder: "请选择部门" } },
+          alwaysEdit: true,
+        },
+      ],
+      data: rows,
+      editOptions: { dept: ["研发部", "产品部"] },
+    });
+
+    const wrapperEl = document.querySelector(".el-select__wrapper");
+    expect(wrapperEl).toBeTruthy();
+    expect(wrapperEl.textContent).toContain("研发部");
+
+    wrapperEl.click();
+    await waitForSelectOptions(["研发部", "产品部"]);
+    await clickSelectOption("产品部");
+    expect(getChanged()).toBe(true);
+    expect(rows[0].dept).toBe("研发部");
+
+    const v2 = wrapper.findComponent({ name: "ElSelectV2" });
+    v2.vm.$emit("blur", new FocusEvent("blur"));
+    await settle(60);
+    expect(rows[0].dept).toBe("产品部");
+    expect(editChangeEvents(wrapper)[0][0]).toMatchObject({
+      field: "dept",
+      value: "产品部",
+      cellValue: "研发部",
+    });
+  });
+
+  it("ElSelectV2 多选对象值 + valueKey：非编辑态深度比较回显，勾选后写回对象数组", async () => {
+    const rows = [{ id: 1, skills: [{ id: "dev" }] }];
+    const { wrapper } = await mountRealTable({
+      columns: [
+        {
+          field: "skills",
+          title: "技能",
+          editRender: {
+            name: "ElSelectV2",
+            props: { multiple: true, valueKey: "id" },
+          },
+        },
+      ],
+      data: rows,
+      editOptions: {
+        skills: [
+          { label: "研发部", value: { id: "dev" } },
+          { label: "产品部", value: { id: "product" } },
+        ],
+      },
+    });
+
+    expect(cellText(0, 0)).toBe("研发部");
+
+    await clickCell(0, 0);
+    await waitForSelectOptions(["研发部", "产品部"]);
+    await clickSelectOption("产品部");
+    await closeEdit(wrapper);
+    expect(rows[0].skills).toEqual([{ id: "dev" }, { id: "product" }]);
+    const text = cellText(0, 0);
+    expect(text).toContain("研发部");
+    expect(text).toContain("产品部");
+  });
+
+  it("ElSelectV2 响应式：响应式数组原地 push 后缓存失效，已打开下拉即时更新", async () => {
+    const rows = [{ id: 1, dept: "研发部" }];
+    const editOptions = reactive({ dept: ["研发部", "产品部"] });
+    const { wrapper } = await mountRealTable({
+      columns: [
+        { field: "dept", title: "部门", editRender: { name: "ElSelectV2" } },
+      ],
+      data: rows,
+      editOptions,
+    });
+
+    await clickCell(0, 0);
+    await waitForSelectOptions(["研发部", "产品部"]);
+
+    editOptions.dept.push("设计部");
+    await waitForSelectOptions(["研发部", "产品部", "设计部"]);
+
+    await closeEdit(wrapper);
+    await wrapper.setProps({ editOptions: { dept: ["新部门"] } });
+    await settle(80);
+    await clickCell(0, 0);
+    await waitForSelectOptions(["新部门"]);
+  });
+
+  it("ElSelectV2 editable=false：不渲染编辑控件，数组值仍按字符串选项回显 label", async () => {
+    const rows = [{ id: 1, skills: ["前端", "测试"] }];
+    const { wrapper } = await mountRealTable({
+      columns: [
+        {
+          field: "skills",
+          title: "技能",
+          editRender: { name: "ElSelectV2", props: { multiple: true } },
+        },
+      ],
+      data: rows,
+      editable: false,
+      editOptions: { skills: ["前端", "后端", "测试"] },
+    });
+
+    const text = cellText(0, 0);
+    expect(text).toContain("前端");
+    expect(text).toContain("测试");
+    expect(text).not.toContain("后端");
+    expect(document.querySelector(".el-select")).toBeNull();
+
+    await clickCell(0, 0);
+    expect(document.querySelector(".el-select")).toBeNull();
+    expect(editChangeEvents(wrapper)).toHaveLength(0);
+  });
+
+  it("alwaysEdit + ElSelectV2：flushAlwaysEdit 强制写回尚未 blur 的选择", async () => {
+    const rows = [{ id: 1, dept: "研发部" }];
+    const { wrapper, getChanged } = await mountRealTable({
+      columns: [
+        {
+          field: "dept",
+          title: "部门",
+          editRender: { name: "ElSelectV2" },
+          alwaysEdit: true,
+        },
+      ],
+      data: rows,
+      editOptions: { dept: ["研发部", "产品部"] },
+    });
+
+    document.querySelector(".el-select__wrapper").click();
+    await waitForSelectOptions(["研发部", "产品部"]);
+    await clickSelectOption("产品部");
+    expect(getChanged()).toBe(true);
+    expect(rows[0].dept).toBe("研发部");
+
+    wrapper.vm.flushAlwaysEdit();
+    await settle(40);
+    expect(rows[0].dept).toBe("产品部");
+    expect(editChangeEvents(wrapper)[0][0]).toMatchObject({
+      field: "dept",
+      value: "产品部",
+      cellValue: "研发部",
+    });
+  });
+
+  it("ElSelectV2 1000 项虚拟滚动：仅渲染可视窗口，过滤后可选到靠后项", async () => {
+    const options = Array.from({ length: 1000 }, (_, i) => `选项${i}`);
+    const rows = [{ id: 1, level: "选项0" }];
+    const { wrapper, getChanged } = await mountRealTable({
+      columns: [
+        {
+          field: "level",
+          title: "级别",
+          editRender: { name: "ElSelectV2", props: { filterable: true } },
+        },
+      ],
+      data: rows,
+      editOptions: { level: options },
+    });
+    expect(cellText(0, 0)).toBe("选项0");
+
+    await clickCell(0, 0);
+    await waitUntil(() => {
+      const v2 = wrapper.findComponent({ name: "ElSelectV2" });
+      if (!v2.exists()) return null;
+      return v2.props("options").length === 1000 ? v2 : null;
+    });
+    await waitUntil(() => selectDropdownItems().length > 0 || null);
+    // 虚拟滚动：DOM 只渲染可视窗口（远小于 1000 项）
+    expect(selectDropdownItems().length).toBeGreaterThan(0);
+    expect(selectDropdownItems().length).toBeLessThan(100);
+
+    // 输入过滤到靠后的「选项999」（真实 ElSelectV2 内部过滤）
+    const filterInput = document.querySelector(".el-select__input");
+    filterInput.value = "999";
+    filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle(80);
+    await waitForSelectOptions(["选项999"]);
+    await clickSelectOption("选项999");
+    expect(getChanged()).toBe(true);
+
+    await closeEdit(wrapper);
+    expect(rows[0].level).toBe("选项999");
+    expect(cellText(0, 0)).toBe("选项999");
+  });
 });

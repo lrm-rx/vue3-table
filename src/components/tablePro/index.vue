@@ -276,7 +276,7 @@ const props = defineProps({
   headerWrap: { type: Boolean, default: false },
 
   // ========== 单元格编辑：预置选项数组 ==========
-  // 按列 field 索引，用于 ElSelect/ElRadio/ElCheckbox 等需要 options 的编辑控件
+  // 按列 field 索引，用于 ElSelect/ElSelectV2/ElRadio/ElCheckbox 等需要 options 的编辑控件
   // 选项项可以是标量（字符串 / 数字 / 布尔等，label 与 value 均取原值），也可以是对象
   // （{ label, value, disabled?, props? }）；对象字段名不是 label/value 时，可配合
   // 表级 editOptionKeys 或列级 editRender.fieldNames 做字段映射

@@ -34,6 +34,7 @@ import {
   ElInput,
   ElInputNumber,
   ElSelect,
+  ElSelectV2,
   ElOption,
   ElRadioGroup,
   ElRadio,
@@ -88,6 +89,9 @@ const EL_EDIT_MAP = {
   ElSwitch:       { comp: ElSwitch },
   ElRate:         { comp: ElRate },
   ElSelect:       { comp: ElSelect,       wrap: 'ElOption' },
+  // ElSelectV2：原生 options prop 只接受对象数组，接入层复用同一套编辑选项归一化，
+  // 把标量 / 自定义字段对象统一转成 { label, value } 后通过 options 传入（无子节点）
+  ElSelectV2:     { comp: ElSelectV2,     optionsProp: true },
   ElRadio:        { comp: ElRadioGroup,   wrap: 'ElRadio' },
   ElRadioButton:  { comp: ElRadioGroup,   wrap: 'ElRadioButton' },
   ElCheckbox:     { comp: ElCheckboxGroup,wrap: 'ElCheckbox' },
@@ -101,29 +105,23 @@ const WRAP_COMPONENTS = { ElOption, ElRadio, ElRadioButton, ElCheckbox, ElCheckb
 // 优先级：cellEditProps[field].options > editRender.options >
 //         editRender.props.props.options > editRender.props.options > editOptions[field]
 // 注：editRender.props(.props).options 与 cellEditProps[field].options 仅用于选项类控件
-// （includePropOptions=true，即 Select / Radio / Checkbox 及其 Button 变体）；
+// （includePropOptions=true，即 Select / SelectV2 / Radio / Checkbox 及其 Button 变体）；
 // 其它控件（如 ElCascader）的 props.options 是组件自身配置（树形选项），不做扁平归一化。
 // 选项数组支持标量（字符串 / 数字等）与对象（label/value 可经字段映射），可混合并忽略空项。
 const resolveEditOptions = (ctx, field, editRender, includePropOptions) => {
   const er = editRender || {}
   const erProps = er.props || {}
   const innerProps = erProps.props || {}
-  const cellProps = (ctx.cellEditProps && ctx.cellEditProps[field]) || {}
-  let rawOptions = []
-  if (Array.isArray(cellProps.options)) {
-    rawOptions = cellProps.options
-  } else if (Array.isArray(er.options)) {
-    rawOptions = er.options
-  } else if (includePropOptions && Array.isArray(innerProps.options)) {
-    rawOptions = innerProps.options
-  } else if (includePropOptions && Array.isArray(erProps.options)) {
-    rawOptions = erProps.options
-  } else {
-    const eo = ctx.editOptions || {}
-    rawOptions = Array.isArray(eo[field]) ? eo[field] : []
-  }
+  const cellEditProps = ctx.cellEditProps || {}
+  const cellProps = cellEditProps[field] || {}
+  const eo = ctx.editOptions || {}
+  // 按优先级收集候选项，取第一个数组（避免多层 if / else-if 嵌套）
+  const candidates = [cellProps.options, er.options]
+  if (includePropOptions) candidates.push(innerProps.options, erProps.options)
+  candidates.push(eo[field])
+  const rawOptions = candidates.find(Array.isArray) || []
   // 字段映射优先级：editRender.fieldNames（TablePro 显式配置）>
-  // Element Plus 原生 props 映射（RadioGroup / CheckboxGroup 的 :props）> 表级 editOptionKeys
+  // Element Plus 原生 props 映射（SelectV2 / RadioGroup / CheckboxGroup 的 :props）> 表级 editOptionKeys
   const keys = resolveEditOptionKeys(
     ctx.editOptionKeys,
     cellProps.props,
@@ -146,6 +144,42 @@ const mergeEditCompProps = (field, editRender, cellEditProps, extra = {}, basePr
     ...commonProps,          // 外部 :cell-edit-props 注入（优先级更高）
     ...extra,                // v-model 等基础绑定（优先级最高）
   }
+}
+
+// 归一化后的选项固定使用标准字段名；ElSelectV2 的字段映射 props 也同步覆盖为这些键，
+// 避免用户字段映射（如 props: { label: 'name' }）与归一化结果冲突
+const SELECT_V2_FIELD_NAMES = Object.freeze({
+  label: 'label',
+  value: 'value',
+  disabled: 'disabled',
+})
+
+// mergeEditCompProps 会把 editRender.props.props（EP 字段映射）展开到顶层；
+// 对 ElSelectV2 需清理展开出的同名字段，避免 mapping.disabled: 'off' 被当成组件
+// 的布尔 disabled（字符串为真值，会把整个下拉禁用）；label / value 同样不属于组件 props。
+const stripSelectV2MappingProps = (bindProps, er) => {
+  const mapping = er && er.props && er.props.props
+  if (!mapping || typeof mapping !== 'object') return
+  if (typeof mapping.label === 'string') delete bindProps.label
+  if (typeof mapping.value === 'string') delete bindProps.value
+  if (typeof mapping.disabled !== 'string' || typeof bindProps.disabled !== 'string') return
+  delete bindProps.disabled
+  const directDisabled = er.props.disabled
+  if (typeof directDisabled === 'boolean') bindProps.disabled = directDisabled
+}
+
+// ElSelectV2：复用 editOptions 归一化结果，经 options prop 传入（与 ElSelect 选项数据一致）
+const applySelectV2Options = (bindProps, ctx, field, er, erName) => {
+  const mapEntry = EL_EDIT_MAP[erName]
+  if (!mapEntry || !mapEntry.optionsProp) return
+  stripSelectV2MappingProps(bindProps, er)
+  bindProps.options = resolveEditOptions(ctx, field, er, true)
+  const userFieldNames = bindProps.props
+  if (userFieldNames && typeof userFieldNames === 'object') {
+    bindProps.props = { ...userFieldNames, ...SELECT_V2_FIELD_NAMES }
+    return
+  }
+  bindProps.props = SELECT_V2_FIELD_NAMES
 }
 
 // ========== 列查找/遍历工具（支持表头分组 children 递归）==========
@@ -221,7 +255,7 @@ export const resolveParamKey = (col, fallbackField) => {
 //   · 面板弹出类：ElSelect/ElDatePicker/ElTimePicker/ElCascader/ElColorPicker → 展开面板
 //   · TextareaPopoverEdit：组件内部 onMounted 已处理 popover 打开+聚焦，这里仅占位避免重复逻辑
 const AUTO_FOCUS_EDIT_NAMES = new Set(['ElInput', 'ElInputNumber'])
-const AUTO_POPUP_EDIT_NAMES = new Set(['ElSelect', 'ElDatePicker', 'ElTimePicker', 'ElCascader', 'ElColorPicker'])
+const AUTO_POPUP_EDIT_NAMES = new Set(['ElSelect', 'ElSelectV2', 'ElDatePicker', 'ElTimePicker', 'ElCascader', 'ElColorPicker'])
 const AUTO_OPEN_EDIT_NAMES = new Set([...AUTO_FOCUS_EDIT_NAMES, ...AUTO_POPUP_EDIT_NAMES, 'TextareaPopoverEdit'])
 
 // 自动聚焦 Element Plus 文字输入类组件的 input
@@ -244,14 +278,17 @@ const autoFocusTextInput = (erName, el, proxy) => {
   }
 }
 
-// 自动弹出面板类组件（ElSelect/ElDatePicker/ElTimePicker 等）
+// ElSelect / ElSelectV2：点击 .el-select__wrapper → 内部 toggleMenu
+const clickSelectWrapper = (el) => {
+  if (!el || !el.querySelector) return
+  const wrapper = el.querySelector('.el-select__wrapper') || el
+  wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+}
+
+// 自动弹出面板类组件（ElSelect/ElSelectV2/ElDatePicker/ElTimePicker 等）
 const autoOpenPopupComp = (erName, el, proxy) => {
-  if (erName === 'ElSelect') {
-    // ElSelect：触发 .el-select__wrapper 的 click → 内部 toggleMenu
-    if (el && el.querySelector) {
-      const wrapper = el.querySelector('.el-select__wrapper') || el
-      wrapper.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    }
+  if (erName === 'ElSelect' || erName === 'ElSelectV2') {
+    clickSelectWrapper(el)
     return
   }
   // ElDatePicker/ElTimePicker/ElCascader/ElColorPicker
@@ -373,6 +410,7 @@ const attachSlotAutoOpen = (vnodes) => {
 // 无法在此注入 popperClass，由 index.vue 的「弹出面板编辑保护」（捕获阶段补类）统一兜底
 const POPUP_EDIT_NAMES = new Set([
   'ElSelect',
+  'ElSelectV2',
   'ElDatePicker',
   'ElTimePicker',
   'ElCascader',
@@ -431,7 +469,9 @@ const resolveHeaderTipGetter = (tip) => {
 
 const normalizeHeaderTitleIcon = (icon, tip) => {
   if (icon == null && tip == null) return null
-  const base = icon && typeof icon === 'object' ? { ...icon } : icon ? { icon } : {}
+  let base = {}
+  if (icon && typeof icon === 'object') base = { ...icon }
+  else if (icon) base = { icon }
   if (base.content == null) {
     const tipGetter = resolveHeaderTipGetter(tip)
     if (tipGetter) {
@@ -691,6 +731,8 @@ const buildObjectEditSlotFn = (ctx, col, field, Comp, wrapName) => markRaw((scop
 
   // 选项类控件：子项由归一化后的 options 构建，options 不再作为 prop 传给组件
   if (wrapName) delete bindProps.options
+  // ElSelectV2：options prop 传入同一套归一化后的对象数组（非 wrap 控件，无子项）
+  applySelectV2Options(bindProps, ctx, field, col.editRender || {}, erName)
   if (!wrapName) {
     // Input/InputNumber/DatePicker/TimePicker/Switch/Rate：无子项
     return h(Comp, bindProps)
@@ -709,7 +751,8 @@ const buildEditLabelFallback = (ctx, col, field) => markRaw((scope) => {
   const raw = field != null && scope.row ? scope.row[field] : undefined
   const colEditRender = col.editRender || {}
   const mapEntry = EL_EDIT_MAP[colEditRender.name] || {}
-  const options = resolveEditOptions(ctx, field, colEditRender, !!mapEntry.wrap)
+  const includePropOptions = !!(mapEntry.wrap || mapEntry.optionsProp)
+  const options = resolveEditOptions(ctx, field, colEditRender, includePropOptions)
   if (options.length) {
     const findLabel = (v) => {
       const hit = options.find((o) => isSameEditOptionValue(o.value, v))
@@ -797,10 +840,12 @@ const buildAlwaysEditSlotFn = (ctx, col, field, Comp, wrapName, er) => markRaw((
   const row = scope.row
   const column = scope.column || col
   const erName = er && er.name
+  let modelValue = field != null && row ? row[field] : undefined
+  if (typeof ctx.getAlwaysEditValue === 'function') {
+    modelValue = ctx.getAlwaysEditValue(row, field)
+  }
   const extra = {
-    modelValue: typeof ctx.getAlwaysEditValue === 'function'
-      ? ctx.getAlwaysEditValue(row, field)
-      : (field != null && row ? row[field] : undefined),
+    modelValue,
     // 每次输入：仅记入组件本地值（防抖/失焦/卸载时才写回 row）
     'onUpdate:modelValue': (v) => {
       if (typeof ctx.onAlwaysEditInput === 'function') {
@@ -836,6 +881,7 @@ const buildAlwaysEditSlotFn = (ctx, col, field, Comp, wrapName, er) => markRaw((
   // 窄列：内容被截断时悬停显示完整值（原生 title，不改布局）
   bindOverflowTitle(bindProps, erName)
   if (wrapName) delete bindProps.options
+  applySelectV2Options(bindProps, ctx, field, er, erName)
   if (!wrapName) return h(Comp, bindProps)
   // 选项在渲染期解析（与普通对象式编辑器共用同一套归一化逻辑，保持响应式追踪）
   const options = resolveEditOptions(ctx, field, er, true)

@@ -27,6 +27,8 @@ const editOptions = ref({
   ],
   // 多选（cellValue 为数组）同样支持字符串选项
   skills: ["前端", "后端", "测试", "运维"],
+  // ElSelectV2 与 ElSelect 共用同一套选项数组格式（字符串 / 对象 / 自定义字段映射均可）
+  office: ["杭州", "上海", "北京", "深圳", "成都"],
 });
 
 const cellEditProps = ref({
@@ -244,6 +246,16 @@ const columns = ref([
         collapseTagsTooltip: true,
         placeholder: "请选择技能",
       },
+    },
+  },
+  {
+    field: "office",
+    title: "办公地点（ElSelectV2）",
+    width: 190,
+    // ElSelectV2：options prop 由接入层统一归一化后传入，editOptions 写法与 ElSelect 一致
+    editRender: {
+      name: "ElSelectV2",
+      props: { placeholder: "请选择办公地点", clearable: true },
     },
   },
   {
@@ -509,6 +521,8 @@ const onDataCallback = (data) => {
       : ["前端", "后端", "测试", "运维"].filter(
           (_, skillIndex) => (index + skillIndex) % 2 === 0,
         ),
+    // office：ElSelectV2 示例字段（选项见 editOptions.office）
+    office: item.office || ["杭州", "上海", "北京", "深圳"][index % 4],
     // remark2：行级可编辑示例，仅 status=1 的行允许编辑（与 remark 同源数据）
     remark2: item.remark,
   }));

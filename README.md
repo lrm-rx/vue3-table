@@ -304,6 +304,7 @@ const loadTip = async () => {
 | --- | --- | --- |
 | `ElInput` / `ElInputNumber` | 输入框 / 数字输入框 | 否 |
 | `ElSelect` | 下拉选择 | 是 |
+| `ElSelectV2` | 虚拟滚动下拉（选项经 `options` prop 传入，复用同一套选项归一化） | 是 |
 | `ElRadio` / `ElRadioButton` | 单选 / 按钮单选 | 是 |
 | `ElCheckbox` / `ElCheckboxButton` | 多选 / 按钮多选 | 是 |
 | `ElDatePicker` / `ElTimePicker` | 日期 / 时间选择 | 否 |
@@ -348,14 +349,16 @@ const loadTip = async () => {
 
 ### 编辑选项与公共 props
 
-- `:edit-options="{ [field]: Option[] }"`：Select / Radio / Checkbox 等需要 options 的控件选项数组（推荐单独传递，不污染 columns）。数组项支持以下写法（可混合使用，`null` / `undefined` 项自动忽略）：
+- `:edit-options="{ [field]: Option[] }"`：`ElSelect` / `ElSelectV2` / Radio / Checkbox 等需要 options 的控件选项数组（推荐单独传递，不污染 columns）。数组项支持以下写法（可混合使用，`null` / `undefined` 项自动忽略）：
   - **字符串 / 数字 / 布尔等标量**：`{ department: ["研发部", "产品部"] }` → `label` 与 `value` 均取原值
   - **标准对象**：`{ role: [{ label: "管理员", value: "admin", disabled: false }] }`；`label` 缺省回退 `value`，`value` 缺省回退 `label`；`disabled` 与 `props`（透传给子项组件，如 `props: { disabled: true }`）均支持
   - **自定义字段对象**：`{ role: [{ name: "管理员", code: "admin" }] }`，配合列级 `editRender.fieldNames: { label: "name", value: "code" }`，或表级 `:edit-option-keys="{ label: 'name', value: 'code' }"` 做字段映射（列级优先，未配置的字段回退标准 `label` / `value` / `disabled`）
   - 编辑控件也可以从 `editRender.options`、`editRender.props.options`、`editRender.props.props.options`、`:cell-edit-props="{ [field]: { options } }"` 取同一格式的选项数组，优先级：`cellEditProps[field].options` > `editRender.options` > `editRender.props.props.options` > `editRender.props.options` > `editOptions[field]`
-- **多选**：`ElSelect` 开启 `props.multiple`，或使用 `ElCheckbox` / `ElCheckboxButton` 时，单元格值为数组（如 `["前端", "测试"]`），非编辑态自动按选项回显 label；数组中的值可以是字符串 / 数字，也可以是对象（对象值按内容深度比较，`ElSelect` 的对象值需按 Element Plus 要求配置 `valueKey`）
+- **多选**：`ElSelect` / `ElSelectV2` 开启 `props.multiple`，或使用 `ElCheckbox` / `ElCheckboxButton` 时，单元格值为数组（如 `["前端", "测试"]`），非编辑态自动按选项回显 label；数组中的值可以是字符串 / 数字，也可以是对象（对象值按内容深度比较，`ElSelect` / `ElSelectV2` 的对象值需按 Element Plus 要求配置 `valueKey`）
 - `ElRadio` / `ElRadioButton` 的选项值仍遵循 Element Plus 的类型限制（String / Number / Boolean）；需要对象值时可使用 `ElSelect`（配 `valueKey`）或 `ElCheckbox` / `ElCheckboxButton`
-- 上述选项归一化对 `alwaysEdit` 常驻编辑器同样生效；表格渲染相关控件（`ElSelect` / `ElRadio` / `ElRadioButton` / `ElCheckbox` / `ElCheckboxButton`）共用同一套归一化逻辑；`ElCascader` 的 `editRender.props.options` 是树形级联配置，仍原样透传、不做扁平归一化
+- **`ElSelectV2`**：与 `ElSelect` 共用同一套选项归一化（字符串 / 数字 / 布尔 / 对象 / 自定义字段映射完全一致）。`ElSelectV2` 只能通过 `options` prop 接收对象数组、不支持子节点，因此接入层会把归一化后的 `{ label, value }` 数组经 `props.options` 传入，并同步把字段映射覆盖为标准 `label` / `value` / `disabled`；原生写法 `editRender.props.options` + `editRender.props.props`（EP 字段映射）同样可用。支持多选、对象值（配 `valueKey`）、`alwaysEdit`、非编辑态 label 回退与弹出面板保护；与 `ElSelect` 一样仅支持扁平选项数组，分组选项（嵌套 `options` / `children`）暂不递归归一化
+- 上述选项归一化对 `alwaysEdit` 常驻编辑器同样生效；表格渲染相关控件（`ElSelect` / `ElSelectV2` / `ElRadio` / `ElRadioButton` / `ElCheckbox` / `ElCheckboxButton`）共用同一套归一化逻辑；`ElCascader` 的 `editRender.props.options` 是树形级联配置，仍原样透传、不做扁平归一化
+- 选项归一化按「原数组引用 + 字段映射签名」缓存（标准对象数组零拷贝复用），`ElSelectV2` 大数据量列表反复渲染时不会重复拷贝整份选项
 - `:cell-edit-props="{ [field]: { placeholder, size, disabled, clearable, ... } }"`：各列编辑控件的额外公共 props（优先级最高）
 
 ### 编辑完成事件
