@@ -632,6 +632,312 @@ describe("editRender 分流", () => {
   });
 });
 
+describe("编辑选项归一化（字符串 / 对象 / 自定义字段 / 多选）", () => {
+  const scopeFor = (field, row, table = {}) => ({
+    row,
+    column: { field },
+    cellValue: row ? row[field] : undefined,
+    $rowIndex: 0,
+    $columnIndex: 0,
+    $table: table,
+  });
+  const editOptionsOf = (col, field, row) =>
+    col.slots.edit(scopeFor(field, row)).children.default();
+
+  it("ElSelect：字符串数组选项 label = value，非编辑态按值回显", () => {
+    const { result } = run(
+      [{ field: "dept", title: "部门", editRender: { name: "ElSelect" } }],
+      { editOptions: { dept: ["研发部", "产品部", "设计部"] } },
+    );
+    const col = result[0];
+    const vnode = col.slots.edit(scopeFor("dept", { id: 1, dept: "产品部" }));
+    expect(vnode.type.name || vnode.type.__name).toBe("ElSelect");
+    const children = vnode.children.default();
+    expect(children).toHaveLength(3);
+    expect(children.map((c) => c.props.label)).toEqual([
+      "研发部",
+      "产品部",
+      "设计部",
+    ]);
+    expect(children.map((c) => c.props.value)).toEqual([
+      "研发部",
+      "产品部",
+      "设计部",
+    ]);
+    // 非编辑态 label 回退
+    const fallback = col.slots.default(
+      scopeFor("dept", { id: 1, dept: "产品部" }),
+    );
+    expect(fallback.children).toBe("产品部");
+  });
+
+  it("ElRadio / ElRadioButton / ElCheckbox / ElCheckboxButton：字符串选项生成对应子项", () => {
+    const names = ["ElRadio", "ElRadioButton", "ElCheckbox", "ElCheckboxButton"];
+    const { result } = run(
+      names.map((name, i) => ({ field: `f${i}`, editRender: { name } })),
+      {
+        editOptions: {
+          f0: ["甲", "乙"],
+          f1: ["甲", "乙"],
+          f2: ["甲", "乙"],
+          f3: ["甲", "乙"],
+        },
+      },
+    );
+    result.forEach((col, i) => {
+      const vnode = col.slots.edit(scopeFor(`f${i}`, { [`f${i}`]: "乙" }));
+      const children = vnode.children.default();
+      expect(children).toHaveLength(2);
+      expect(children[0].type.name || children[0].type.__name).toBe(names[i]);
+      expect(children[1].props.label).toBe("乙");
+      expect(children[1].props.value).toBe("乙");
+      expect(children[1].children.default()).toBe("乙");
+    });
+  });
+
+  it("数字 / 布尔选项保留原始类型，混合数组忽略空项", () => {
+    const { result } = run(
+      [{ field: "level", editRender: { name: "ElSelect" } }],
+      {
+        editOptions: {
+          level: [
+            0,
+            1,
+            "自动",
+            null,
+            undefined,
+            { label: "禁用", value: false, disabled: true },
+          ],
+        },
+      },
+    );
+    const children = editOptionsOf(result[0], "level", { level: 0 });
+    expect(children.map((c) => c.props.value)).toEqual([0, 1, "自动", false]);
+    expect(children[0].props.label).toBe(0);
+    expect(children[3].props.disabled).toBe(true);
+  });
+
+  it("自定义字段映射：表级 editOptionKeys 与列级 editRender.fieldNames（列级优先）", () => {
+    const { result } = run(
+      [
+        { field: "role", editRender: { name: "ElSelect" } },
+        {
+          field: "status",
+          editRender: {
+            name: "ElRadio",
+            fieldNames: { label: "title", value: "id" },
+          },
+        },
+      ],
+      {
+        editOptions: {
+          role: [{ name: "管理员", code: "admin" }],
+          status: [{ name: "启用", code: 1, title: "开启", id: 1 }],
+        },
+        editOptionKeys: { label: "name", value: "code" },
+      },
+    );
+    const [roleCol, statusCol] = result;
+
+    const roleChildren = editOptionsOf(roleCol, "role", { role: "admin" });
+    expect(roleChildren[0].props).toMatchObject({
+      label: "管理员",
+      value: "admin",
+    });
+    expect(
+      roleCol.slots.default(scopeFor("role", { role: "admin" })).children,
+    ).toBe("管理员");
+
+    // 列级 fieldNames 覆盖表级 editOptionKeys（Radio 子项 label 绑定的是值，展示文本在 children）
+    const statusChildren = editOptionsOf(statusCol, "status", { status: 1 });
+    expect(statusChildren[0].props.value).toBe(1);
+    expect(statusChildren[0].children.default()).toBe("开启");
+    expect(
+      statusCol.slots.default(scopeFor("status", { status: 1 })).children,
+    ).toBe("开启");
+  });
+
+  it("选项来源优先级：cellEditProps.options > editRender.options > props.options > editOptions", () => {
+    const make = (over = {}) =>
+      run(
+        [
+          {
+            field: "dept",
+            editRender: {
+              name: "ElSelect",
+              options: ["顶层选项"],
+              props: { options: ["props 选项"] },
+              ...over.editRender,
+            },
+          },
+        ],
+        {
+          editOptions: { dept: ["editOptions 选项"] },
+          cellEditProps: over.cellEditProps || {},
+        },
+      ).result[0];
+    const valuesOf = (col) =>
+      editOptionsOf(col, "dept", { dept: "x" }).map((c) => c.props.value);
+
+    expect(valuesOf(make())).toEqual(["顶层选项"]);
+    expect(valuesOf(make({ editRender: { options: undefined } }))).toEqual([
+      "props 选项",
+    ]);
+    expect(
+      valuesOf(
+        make({
+          editRender: { options: undefined },
+          cellEditProps: { dept: { options: ["公共 props 选项"] } },
+        }),
+      ),
+    ).toEqual(["公共 props 选项"]);
+    expect(
+      valuesOf(make({ editRender: { options: undefined, props: {} } })),
+    ).toEqual(["editOptions 选项"]);
+
+    // editRender.props.options 归一化后不再作为 prop 透传给 ElSelect
+    const viaProps = make({ editRender: { options: undefined } });
+    const vnode = viaProps.slots.edit(scopeFor("dept", { dept: "x" }));
+    expect(vnode.props.options).toBeUndefined();
+    expect(vnode.children.default()[0].props.label).toBe("props 选项");
+  });
+
+  it("嵌套 editRender.props.props.options 同样支持（选项类控件）", () => {
+    const { result } = run(
+      [
+        {
+          field: "dept",
+          editRender: {
+            name: "ElSelect",
+            props: { props: { options: ["A", "B"] } },
+          },
+        },
+      ],
+      { editOptions: { dept: ["C"] } },
+    );
+    const vnode = result[0].slots.edit(scopeFor("dept", { dept: "A" }));
+    expect(vnode.children.default().map((c) => c.props.value)).toEqual([
+      "A",
+      "B",
+    ]);
+    expect(vnode.props.options).toBeUndefined();
+  });
+
+  it("ElCascader 的 props.options 是树形组件配置：不消费、不做扁平归一化", () => {
+    const options = [
+      {
+        value: "zj",
+        label: "浙江",
+        children: [{ value: "hz", label: "杭州" }],
+      },
+    ];
+    const { result } = run([
+      { field: "region", editRender: { name: "ElCascader", props: { options } } },
+    ]);
+    const vnode = result[0].slots.edit(
+      scopeFor("region", { region: ["zj", "hz"] }),
+    );
+    expect(vnode.props.options).toBe(options);
+    expect(vnode.children).toBeNull();
+  });
+
+  it("多选：数组值按选项映射 label；字符串值 / 对象值均支持", () => {
+    const { result } = run(
+      [
+        {
+          field: "tags",
+          editRender: { name: "ElSelect", props: { multiple: true } },
+        },
+        {
+          field: "skills",
+          editRender: { name: "ElSelect", props: { multiple: true } },
+        },
+      ],
+      {
+        editOptions: {
+          tags: ["前端", "后端", "测试"],
+          skills: [
+            { label: "研发部", value: { id: "dev" } },
+            { label: "产品部", value: { id: "product" } },
+          ],
+        },
+      },
+    );
+    const [tagsCol, skillsCol] = result;
+    const tagsVnode = tagsCol.slots.edit(
+      scopeFor("tags", { tags: ["前端", "测试"] }),
+    );
+    expect(tagsVnode.props.multiple).toBe(true);
+    // 多选数组值回显：每个值映射为 label 的 span
+    const tagsFallback = tagsCol.slots.default(
+      scopeFor("tags", { tags: ["前端", "测试"] }),
+    );
+    expect(tagsFallback.children.map((c) => c.children)).toEqual([
+      "前端",
+      "测试",
+    ]);
+
+    // 对象值按内容深度比较（新对象引用也能命中选项）
+    const skillsFallback = skillsCol.slots.default(
+      scopeFor("skills", { skills: [{ id: "product" }, { id: "dev" }] }),
+    );
+    expect(skillsFallback.children.map((c) => c.children)).toEqual([
+      "产品部",
+      "研发部",
+    ]);
+    // 未命中选项的对象值不会误显示第一个选项，也不会显示 "[object Object]"
+    const unknown = skillsCol.slots.default(
+      scopeFor("skills", { skills: [{ id: "x" }] }),
+    );
+    expect(unknown.children[0].children).toBe('{"id":"x"}');
+  });
+
+  it("alwaysEdit 常驻 ElSelect / ElCheckbox 同样使用归一化后的字符串选项", () => {
+    const { result } = run(
+      [
+        { field: "dept", editRender: { name: "ElSelect" }, alwaysEdit: true },
+        { field: "tags", editRender: { name: "ElCheckbox" }, alwaysEdit: true },
+      ],
+      {
+        editOptions: { dept: ["研发部", "产品部"], tags: ["A", "B"] },
+      },
+    );
+    const deptVnode = result[0].slots.default(
+      scopeFor("dept", { dept: "产品部" }),
+    );
+    expect(deptVnode.children.default().map((c) => c.props.value)).toEqual([
+      "研发部",
+      "产品部",
+    ]);
+    const tagsVnode = result[1].slots.default(scopeFor("tags", { tags: ["A"] }));
+    expect(tagsVnode.type.name || tagsVnode.type.__name).toBe("ElCheckboxGroup");
+    expect(tagsVnode.children.default().map((c) => c.props.value)).toEqual([
+      "A",
+      "B",
+    ]);
+  });
+
+  it("option.props 透传给子项（与 FormPro 选项结构兼容），disabled 仍生效", () => {
+    const { result } = run(
+      [{ field: "dept", editRender: { name: "ElSelect" } }],
+      {
+        editOptions: {
+          dept: [
+            { label: "研发部", value: "dev", props: { disabled: true } },
+            { label: "产品部", value: "product", disabled: true },
+          ],
+        },
+      },
+    );
+    const children = editOptionsOf(result[0], "dept", {});
+    expect(children[0].props.disabled).toBe(true);
+    expect(children[1].props.disabled).toBe(true);
+    // label / value 不允许被 props 覆盖
+    expect(children[0].props.label).toBe("研发部");
+    expect(children[0].props.value).toBe("dev");
+  });
+});
+
 describe("常驻编辑器（alwaysEdit）", () => {
   const ALWAYS_EDIT_CLASS = "table-pro__col--always-edit";
   const scopeFor = (field, row, table = {}) => ({

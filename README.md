@@ -348,7 +348,14 @@ const loadTip = async () => {
 
 ### 编辑选项与公共 props
 
-- `:edit-options="{ [field]: [{ label, value, disabled? }] }"`：Select / Radio / Checkbox 等需要 options 的控件选项数组（推荐单独传递，不污染 columns）
+- `:edit-options="{ [field]: Option[] }"`：Select / Radio / Checkbox 等需要 options 的控件选项数组（推荐单独传递，不污染 columns）。数组项支持以下写法（可混合使用，`null` / `undefined` 项自动忽略）：
+  - **字符串 / 数字 / 布尔等标量**：`{ department: ["研发部", "产品部"] }` → `label` 与 `value` 均取原值
+  - **标准对象**：`{ role: [{ label: "管理员", value: "admin", disabled: false }] }`；`label` 缺省回退 `value`，`value` 缺省回退 `label`；`disabled` 与 `props`（透传给子项组件，如 `props: { disabled: true }`）均支持
+  - **自定义字段对象**：`{ role: [{ name: "管理员", code: "admin" }] }`，配合列级 `editRender.fieldNames: { label: "name", value: "code" }`，或表级 `:edit-option-keys="{ label: 'name', value: 'code' }"` 做字段映射（列级优先，未配置的字段回退标准 `label` / `value` / `disabled`）
+  - 编辑控件也可以从 `editRender.options`、`editRender.props.options`、`editRender.props.props.options`、`:cell-edit-props="{ [field]: { options } }"` 取同一格式的选项数组，优先级：`cellEditProps[field].options` > `editRender.options` > `editRender.props.props.options` > `editRender.props.options` > `editOptions[field]`
+- **多选**：`ElSelect` 开启 `props.multiple`，或使用 `ElCheckbox` / `ElCheckboxButton` 时，单元格值为数组（如 `["前端", "测试"]`），非编辑态自动按选项回显 label；数组中的值可以是字符串 / 数字，也可以是对象（对象值按内容深度比较，`ElSelect` 的对象值需按 Element Plus 要求配置 `valueKey`）
+- `ElRadio` / `ElRadioButton` 的选项值仍遵循 Element Plus 的类型限制（String / Number / Boolean）；需要对象值时可使用 `ElSelect`（配 `valueKey`）或 `ElCheckbox` / `ElCheckboxButton`
+- 上述选项归一化对 `alwaysEdit` 常驻编辑器同样生效；表格渲染相关控件（`ElSelect` / `ElRadio` / `ElRadioButton` / `ElCheckbox` / `ElCheckboxButton`）共用同一套归一化逻辑；`ElCascader` 的 `editRender.props.options` 是树形级联配置，仍原样透传、不做扁平归一化
 - `:cell-edit-props="{ [field]: { placeholder, size, disabled, clearable, ... } }"`：各列编辑控件的额外公共 props（优先级最高）
 
 ### 编辑完成事件
@@ -1067,7 +1074,8 @@ const onSave = async () => {
 | `defaultColumnConfig` | Object | `{ showOverflow: 'tooltip', minWidth: 120 }` | 公共列配置 |
 | `autoColumnWidth` | Boolean \| Object | `true` | 自动列宽：未配置 `width` / `minWidth` 的列按表头标题计算最小列宽；可传对象微调（见「自动列宽」） |
 | `columnMinWidth` | Number \| String | `null` | 表级统一最小列宽（未配置宽度的列统一使用），优先级高于自动计算；支持 `120` / `'120px'` / `'10%'` |
-| `editOptions` | Object | `{}` | 编辑控件选项数组 |
+| `editOptions` | Object | `{}` | 编辑控件选项数组（按 field 索引；项支持字符串等标量、`{label, value}` 对象及自定义字段对象） |
+| `editOptionKeys` | Object | `{ label: 'label', value: 'value' }` | 编辑选项对象字段名映射（表级兜底；列级 `editRender.fieldNames` 优先） |
 | `cellEditProps` | Object | `{}` | 编辑控件公共 props |
 | `requestApi` | Function | `null` | 远程数据接口（传入即进入远程模式） |
 | `requestAuto` | Boolean | `true` | 挂载后是否自动请求 |

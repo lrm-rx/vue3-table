@@ -8,14 +8,13 @@ import { ElMessage, ElTag, ElButton } from "element-plus";
 import { getUserListApi, getFilterOptionsApi } from "@/api";
 
 // ========== 编辑控件预置选项（单独传递，不放在 columns 配置中）==========
+// 选项数组统一支持三种写法（ElSelect / ElRadio / ElCheckbox 等全部适用）：
+//   1. 字符串 / 数字等标量："研发部" → { label: "研发部", value: "研发部" }
+//   2. 标准对象：{ label: "管理员", value: "admin" }
+//   3. 自定义字段对象：配合 :edit-option-keys 或列 editRender.fieldNames 做字段映射
 const editOptions = ref({
-  department: [
-    { label: "研发部", value: "dev" },
-    { label: "产品部", value: "product" },
-    { label: "设计部", value: "design" },
-    { label: "运营部", value: "ops" },
-    { label: "人事部", value: "hr" },
-  ],
+  // 字符串数组：label 与 value 均为字符串本身，取值与 mock 数据的 department 一致
+  department: ["技术部", "产品部", "设计部", "运营部", "市场部"],
   role: [
     { label: "管理员", value: "admin" },
     { label: "编辑", value: "editor" },
@@ -26,6 +25,8 @@ const editOptions = ref({
     { label: "启用", value: 1 },
     { label: "禁用", value: 0 },
   ],
+  // 多选（cellValue 为数组）同样支持字符串选项
+  skills: ["前端", "后端", "测试", "运维"],
 });
 
 const cellEditProps = ref({
@@ -229,6 +230,21 @@ const columns = ref([
     },
     editRender: { name: "ElSelect" },
     // render: "cell_department",
+  },
+  {
+    field: "skills",
+    title: "技能（多选）",
+    width: 220,
+    // 多选下拉：cellValue 为数组，字符串选项自动按值回显 label
+    editRender: {
+      name: "ElSelect",
+      props: {
+        multiple: true,
+        collapseTags: true,
+        collapseTagsTooltip: true,
+        placeholder: "请选择技能",
+      },
+    },
   },
   {
     field: "status",
@@ -487,6 +503,12 @@ const onDataCallback = (data) => {
     regionPath: item.regionPath || ["zhejiang", "hangzhou"],
     // favColor：ElColorPicker 编辑验证
     favColor: item.favColor || "#409EFF",
+    // skills：多选（数组值）示例，配合 editOptions.skills 字符串选项
+    skills: Array.isArray(item.skills)
+      ? item.skills
+      : ["前端", "后端", "测试", "运维"].filter(
+          (_, skillIndex) => (index + skillIndex) % 2 === 0,
+        ),
     // remark2：行级可编辑示例，仅 status=1 的行允许编辑（与 remark 同源数据）
     remark2: item.remark,
   }));

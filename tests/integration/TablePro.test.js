@@ -386,6 +386,76 @@ describe("TablePro 静态模式（本地数据 + 分页 + 列转换）", () => {
     await flushPromises();
     expect(grid.mock.calls.clearValidate).toBeGreaterThan(before);
   });
+
+  it("editOptions 支持字符串数组 / editOptionKeys 字段映射，并随 props 变化重建列", async () => {
+    const rows = [
+      { id: 1, dept: "产品部", role: "admin", tags: ["前端", "测试"] },
+    ];
+    const { wrapper } = await mountTablePro({
+      columns: [
+        { field: "dept", title: "部门", editRender: { name: "ElSelect" } },
+        { field: "role", title: "角色", editRender: { name: "ElRadio" } },
+        { field: "tags", title: "技能", editRender: { name: "ElCheckbox" } },
+      ],
+      data: rows,
+      pagination: false,
+      editable: true,
+      editOptions: {
+        dept: ["研发部", "产品部"],
+        role: [{ name: "管理员", code: "admin" }],
+        tags: ["前端", "测试"],
+      },
+      editOptionKeys: { label: "name", value: "code" },
+    });
+    const attrs = gridAttrs(wrapper);
+    const colOf = (field) => attrs.columns.find((c) => c.field === field);
+
+    // 字符串数组选项生成子项
+    const deptCol = colOf("dept");
+    const scopeOf = (col) => ({
+      row: rows[0],
+      cellValue: rows[0][col.field],
+      column: col,
+      $table: {},
+      $rowIndex: 0,
+      $columnIndex: 0,
+    });
+    const deptEdit = deptCol.slots.edit(scopeOf(deptCol));
+    expect(deptEdit.children.default().map((c) => c.props.value)).toEqual([
+      "研发部",
+      "产品部",
+    ]);
+
+    // 自定义字段映射 + 非编辑态 label 回退
+    const roleCol = colOf("role");
+    expect(
+      roleCol.slots.default({
+        row: rows[0],
+        column: roleCol,
+        $table: {},
+      }).children,
+    ).toBe("管理员");
+    // 多选数组值回显
+    const tagsCol = colOf("tags");
+    expect(
+      tagsCol.slots
+        .default({ row: rows[0], column: tagsCol, $table: {} })
+        .children.map((c) => c.children),
+    ).toEqual(["前端", "测试"]);
+
+    // 异步替换 editOptions 后，列配置按新选项重建
+    await wrapper.setProps({ editOptions: { dept: ["新部门"] } });
+    await flushPromises();
+    const nextDeptCol = gridAttrs(wrapper).columns.find(
+      (c) => c.field === "dept",
+    );
+    expect(
+      nextDeptCol.slots
+        .edit(scopeOf(nextDeptCol))
+        .children.default()
+        .map((c) => c.props.value),
+    ).toEqual(["新部门"]);
+  });
 });
 
 describe("TablePro 远程模式（requestApi）", () => {

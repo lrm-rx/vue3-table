@@ -15,6 +15,7 @@
  *       slots,                 // useSlots() 结果，支持 render 字符串引用具名插槽
  *       editable: props.editable,
  *       editOptions: props.editOptions,
+ *       editOptionKeys: props.editOptionKeys, // 编辑选项对象字段映射（表级兜底）
  *       cellEditProps: props.cellEditProps,
  *       editLocalState,        // 编辑态本地值容器（reactive 对象，单元格编辑期间读写）
  *       resolveEditStateKey,   // (row, field) => 稳定 key
@@ -57,6 +58,12 @@ import {
   markAutoColumnWidth,
   isRequiredColumn,
 } from "./columnWidth.js";
+import {
+  normalizeEditOptions,
+  resolveEditOptionKeys,
+  isSameEditOptionValue,
+  formatEditOptionValue,
+} from "./editOptions.js";
 
 // ========== Element Plus 组件映射（editRender.name -> 组件 + 选项包裹配置）==========
 // 模块作用域常量：每次构建复用时避免重建
@@ -90,11 +97,40 @@ const EL_EDIT_MAP = {
 }
 const WRAP_COMPONENTS = { ElOption, ElRadio, ElRadioButton, ElCheckbox, ElCheckboxButton }
 
-// 读取某列的编辑选项数组：editRender.props.options 优先于 editOptions[field]
-const resolveEditOptions = (field, editRender, editOptions) => {
-  if (editRender && Array.isArray(editRender.options)) return editRender.options
-  const eo = editOptions || {}
-  return Array.isArray(eo[field]) ? eo[field] : []
+// 读取某列的编辑选项：按「绑定 props 优先级」选源并归一化为统一 { label, value } 数组。
+// 优先级：cellEditProps[field].options > editRender.options >
+//         editRender.props.props.options > editRender.props.options > editOptions[field]
+// 注：editRender.props(.props).options 与 cellEditProps[field].options 仅用于选项类控件
+// （includePropOptions=true，即 Select / Radio / Checkbox 及其 Button 变体）；
+// 其它控件（如 ElCascader）的 props.options 是组件自身配置（树形选项），不做扁平归一化。
+// 选项数组支持标量（字符串 / 数字等）与对象（label/value 可经字段映射），可混合并忽略空项。
+const resolveEditOptions = (ctx, field, editRender, includePropOptions) => {
+  const er = editRender || {}
+  const erProps = er.props || {}
+  const innerProps = erProps.props || {}
+  const cellProps = (ctx.cellEditProps && ctx.cellEditProps[field]) || {}
+  let rawOptions = []
+  if (Array.isArray(cellProps.options)) {
+    rawOptions = cellProps.options
+  } else if (Array.isArray(er.options)) {
+    rawOptions = er.options
+  } else if (includePropOptions && Array.isArray(innerProps.options)) {
+    rawOptions = innerProps.options
+  } else if (includePropOptions && Array.isArray(erProps.options)) {
+    rawOptions = erProps.options
+  } else {
+    const eo = ctx.editOptions || {}
+    rawOptions = Array.isArray(eo[field]) ? eo[field] : []
+  }
+  // 字段映射优先级：editRender.fieldNames（TablePro 显式配置）>
+  // Element Plus 原生 props 映射（RadioGroup / CheckboxGroup 的 :props）> 表级 editOptionKeys
+  const keys = resolveEditOptionKeys(
+    ctx.editOptionKeys,
+    cellProps.props,
+    erProps.props,
+    er.fieldNames,
+  )
+  return normalizeEditOptions(rawOptions, keys)
 }
 // 合并编辑控件 props：baseProps（EL_EDIT_MAP.defaultProps 兜底）+ editRender.props
 // + editRender.props.props + cellEditProps[field] + v-model
@@ -576,6 +612,7 @@ const applyStringEditRender = (ctx, col, editEnabled) => {
 }
 
 // 4c-1) 构建 Select/Radio/Checkbox 子项（options → VNode 数组）
+// options 为归一化后的 { label, value, ... } 数组（标量选项已转为 label = value）
 const buildWrapOptionChildren = (options, field, wrapName) => {
   const WrapComp = WRAP_COMPONENTS[wrapName]
   return options.map((opt, idx) => {
@@ -593,7 +630,16 @@ const buildWrapOptionChildren = (options, field, wrapName) => {
       wrapProps.value = optValue
     }
     if (opt.disabled != null) wrapProps.disabled = !!opt.disabled
-    return h(WrapComp, wrapProps, () => labelText)
+    // 与 formPro 选项结构对齐：option.props（如 { disabled: true } / { border: true }）
+    // 透传给子项组件；label / value / key 由选项本身决定，不允许被 props 覆盖
+    const optProps = opt.props && typeof opt.props === 'object' ? opt.props : null
+    return h(
+      WrapComp,
+      optProps
+        ? { ...wrapProps, ...optProps, key, label: wrapProps.label, value: wrapProps.value }
+        : wrapProps,
+      () => labelText,
+    )
   })
 }
 
@@ -643,37 +689,44 @@ const buildObjectEditSlotFn = (ctx, col, field, Comp, wrapName) => markRaw((scop
   const onMountedHook = autoOpenOnMounted(erName)
   if (onMountedHook) bindProps.onVnodeMounted = onMountedHook
 
+  // 选项类控件：子项由归一化后的 options 构建，options 不再作为 prop 传给组件
+  if (wrapName) delete bindProps.options
   if (!wrapName) {
     // Input/InputNumber/DatePicker/TimePicker/Switch/Rate：无子项
     return h(Comp, bindProps)
   }
-  // Select/Radio/Checkbox：渲染 options
-  const colEditRender = col.editRender || {}
-  const options = resolveEditOptions(field, colEditRender, ctx.editOptions)
+  // Select/Radio/Checkbox：渲染归一化后的 options（渲染期读取，保持对响应式选项的追踪）
+  const options = resolveEditOptions(ctx, field, col.editRender || {}, true)
   const children = buildWrapOptionChildren(options, field, wrapName)
   return h(Comp, bindProps, { default: () => children })
 })
 
-// 4c-3) 对象配置式 editRender 时，为非编辑态构建 label 回退（基于 editOptions 映射）
+// 4c-3) 对象配置式 editRender 时，为非编辑态构建 label 回退（基于编辑选项映射）
 // 注：editEnabled=false 时也生效，确保不可编辑状态下仍按 options 显示 label
+// 选项支持字符串 / 数字等标量、对象（可映射字段）；单元格值为数组（多选）时逐个映射，
+// 对象值按内容深度比较；未命中选项时给出可读文本而非 "[object Object]"。
 const buildEditLabelFallback = (ctx, col, field) => markRaw((scope) => {
   const raw = field != null && scope.row ? scope.row[field] : undefined
   const colEditRender = col.editRender || {}
-  const options = resolveEditOptions(field, colEditRender, ctx.editOptions)
+  const mapEntry = EL_EDIT_MAP[colEditRender.name] || {}
+  const options = resolveEditOptions(ctx, field, colEditRender, !!mapEntry.wrap)
   if (options.length) {
     const findLabel = (v) => {
-      const hit = options.find((o) => o.value === v || String(o.value) === String(v))
-      return hit ? hit.label : (v == null ? '' : String(v))
+      const hit = options.find((o) => isSameEditOptionValue(o.value, v))
+      return hit ? hit.label : formatEditOptionValue(v)
     }
     if (Array.isArray(raw)) {
+      // 值本身是数组的选项（如区间 / 路径）：优先整体匹配
+      const whole = options.find((o) => isSameEditOptionValue(o.value, raw))
+      if (whole) return h('span', whole.label)
       return h(
         'span',
-        raw.map((v, i) => h('span', { key: i, style: i ? 'margin-left:6px' : '' }, findLabel(v)))
+        raw.map((v, i) => h('span', { key: i, style: i ? 'margin-left:6px' : '' }, findLabel(v))),
       )
     }
     return h('span', findLabel(raw))
   }
-  return h('span', raw == null ? '' : String(raw))
+  return h('span', formatEditOptionValue(raw))
 })
 
 // ========== 常驻编辑器（列 alwaysEdit: true）==========
@@ -782,8 +835,10 @@ const buildAlwaysEditSlotFn = (ctx, col, field, Comp, wrapName, er) => markRaw((
   bindProps.onVnodeUnmounted = commitAlwaysEdit
   // 窄列：内容被截断时悬停显示完整值（原生 title，不改布局）
   bindOverflowTitle(bindProps, erName)
+  if (wrapName) delete bindProps.options
   if (!wrapName) return h(Comp, bindProps)
-  const options = resolveEditOptions(field, er, ctx.editOptions)
+  // 选项在渲染期解析（与普通对象式编辑器共用同一套归一化逻辑，保持响应式追踪）
+  const options = resolveEditOptions(ctx, field, er, true)
   return h(Comp, bindProps, { default: () => buildWrapOptionChildren(options, field, wrapName) })
 })
 
@@ -1095,6 +1150,7 @@ export const buildColumns = (config) => {
     initFilters: ip.filters && typeof ip.filters === 'object' ? ip.filters : {},
     editable: cfg.editable,
     editOptions: cfg.editOptions,
+    editOptionKeys: cfg.editOptionKeys,
     cellEditProps: cfg.cellEditProps,
     editLocalState: cfg.editLocalState,
     resolveEditStateKey: cfg.resolveEditStateKey,

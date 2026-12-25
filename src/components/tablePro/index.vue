@@ -277,7 +277,16 @@ const props = defineProps({
 
   // ========== 单元格编辑：预置选项数组 ==========
   // 按列 field 索引，用于 ElSelect/ElRadio/ElCheckbox 等需要 options 的编辑控件
+  // 选项项可以是标量（字符串 / 数字 / 布尔等，label 与 value 均取原值），也可以是对象
+  // （{ label, value, disabled?, props? }）；对象字段名不是 label/value 时，可配合
+  // 表级 editOptionKeys 或列级 editRender.fieldNames 做字段映射
   editOptions: { type: Object, default: () => ({}) },
+  // 编辑选项对象字段名映射（表级兜底；列级 editRender.fieldNames 优先级更高）
+  // 形如：{ label: 'name', value: 'code' }，未配置的字段回退标准 label / value / disabled
+  editOptionKeys: {
+    type: Object,
+    default: () => ({ label: "label", value: "value" }),
+  },
 
   // ========== 单元格编辑：各列编辑控件的额外公共 props（按 field 索引）==========
   cellEditProps: { type: Object, default: () => ({}) },
@@ -438,6 +447,7 @@ const editContextRef = {
 const getEditContext_ = () => editContextRef;
 provide("tableProEditContext", {
   editOptions: computed(() => props.editOptions || {}),
+  editOptionKeys: computed(() => props.editOptionKeys || {}),
   cellEditProps: computed(() => props.cellEditProps || {}),
   onCellEditChange: editContextRef.onCellEditChange,
 });
@@ -1191,6 +1201,7 @@ const mergedColumns = computed(() =>
     slots,
     editable: props.editable,
     editOptions: props.editOptions,
+    editOptionKeys: props.editOptionKeys,
     cellEditProps: props.cellEditProps,
     editLocalState,
     resolveEditStateKey,
