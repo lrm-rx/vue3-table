@@ -18,6 +18,7 @@ describe("FormProDemo 页面级：原生事件演示", () => {
       },
     });
     await flushPromises();
+    expect(wrapper.find('input[placeholder="请输入姓名"]').exists()).toBe(true);
     // 切换 type 为 企业（直接驱动表单内「类型」ElSelect）
     const typeSelect = wrapper
       .findAllComponents({ name: "ElSelect" })
@@ -25,6 +26,9 @@ describe("FormProDemo 页面级：原生事件演示", () => {
     expect(typeSelect).toBeTruthy();
     typeSelect.vm.$emit("update:modelValue", "company");
     await flushPromises();
+    expect(
+      wrapper.find('input[placeholder="请输入姓名（企业联系人）"]').exists(),
+    ).toBe(true);
     // 找到公司名称输入框，触发原生 focus/blur
     const companyInput = wrapper.find('input[placeholder="请输入公司名称"]');
     expect(companyInput.exists()).toBe(true);

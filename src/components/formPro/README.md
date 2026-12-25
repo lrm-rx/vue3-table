@@ -85,18 +85,38 @@ const items = ref([
 | `tip` | 填写/选择提示：位于「校验错误提示」同一位置（控件下方），颜色为 success 主色调。无校验错误时，`alwaysShowTip=true` 始终显示；默认 `false` 时在控件首次聚焦/点击后显示并保持。校验失败时隐藏、让位给错误提示，错误消除后按上述规则恢复；`resetFields()` 同时清空触发状态 |
 | `alwaysShowTip` | 项级覆盖表单级 `alwaysShowTip`。省略（或 `undefined`/`null`）时继承表单级；`true` 强制始终显示（无校验错误时），`false` 强制按需显示（须控件首次聚焦/点击触发）。优先级：`item.alwaysShowTip` > 表单级 `alwaysShowTip` |
 | `defaultValue` | 该字段固定默认值（autoFill 时优先级最高） |
-| `itemRender` | `{ name, props, options, events, fieldNames }` 渲染内置控件（ElInput/ElSelect/.../UploadPro）。`options` 支持四种形态：①静态数组 `[{label,value}]`（也支持纯字符串/数字数组 `['甲','乙']`，此时 label = value）；②函数 `(ctx)=>Option[]`（ctx.data 为当前表单数据，用于**级联联动**）；③响应式 ref（用于**后端异步返回**，数据到位自动重渲染）；④由 `optionsSource` 拉取（见 §14，走同一渲染路径，`fieldNames` 映射与字符串选项同样生效）。`fieldNames` 为选项字段名映射 `{ label, value }`（接口字段不是 label/value 时使用，如 `{ label: 'name', value: 'id' }`，见 §7）。`events` 键为组件 **emits 事件名**（如 ElInput 的 `blur`/`focus`/`input`/`change`，ElSelect 的 `change`/`visible-change`），回调接收组件 emit 的**原始参数**（如 blur 为原生 FocusEvent、change 为选中值）；仅组件声明 emits 的事件可监听（ElInput 不 emit `click` 之类）。内置 `UploadPro` 上传控件见 §12 |
-| `render(ctx, h)` | JSX 自定义渲染控件，`ctx = { value, prop, data }`（ctx 在前；h 仅在需要手写 VNode 时使用，JSX 中可省略） |
+| `itemRender` | `{ name, props, options, events, fieldNames }` 渲染内置控件（ElInput/ElSelect/.../UploadPro）。`props.placeholder` 支持字符串或函数 `(ctx) => string`，函数在渲染期读取最新表单数据并自动响应（ctx 见下方说明）。`options` 支持四种形态：①静态数组 `[{label,value}]`（也支持纯字符串/数字数组 `['甲','乙']`，此时 label = value）；②函数 `(ctx)=>Option[]`（ctx.data 为当前表单数据，用于**级联联动**）；③响应式 ref（用于**后端异步返回**，数据到位自动重渲染）；④由 `optionsSource` 拉取（见 §14，走同一渲染路径，`fieldNames` 映射与字符串选项同样生效）。`fieldNames` 为选项字段名映射 `{ label, value }`（接口字段不是 label/value 时使用，如 `{ label: 'name', value: 'id' }`，见 §7）。`events` 键为组件 **emits 事件名**（如 ElInput 的 `blur`/`focus`/`input`/`change`，ElSelect 的 `change`/`visible-change`），回调接收组件 emit 的**原始参数**（如 blur 为原生 FocusEvent、change 为选中值）；仅组件声明 emits 的事件可监听（ElInput 不 emit `click` 之类）。内置 `UploadPro` 上传控件见 §12 |
+| `render(ctx, h)` | JSX 自定义渲染控件，`ctx = { value, prop, data, formData, item }`（ctx 在前；h 仅在需要手写 VNode 时使用，JSX 中可省略） |
 | `slot` | 引用外部具名插槽渲染（字段控件 / 插入项 / 分组标题扩展区） |
-| `prefix` / `suffix` | 控件**前后缀**（在控件前/后渲染文本或元素，非 label 区域）。支持两种形态：①字符串 → 纯文本（如 `"￥"`、`"个"`）；②函数 `(ctx, h) => VNode`，`ctx = { value, prop, data }`，可读取当前值实现动态文本（见 §10） |
+| `prefix` / `suffix` | 控件**前后缀**（在控件前/后渲染文本或元素，非 label 区域）。支持两种形态：①字符串 → 纯文本（如 `"￥"`、`"个"`）；②函数 `(ctx, h) => VNode`，`ctx = { value, prop, data, formData, item }`，可读取当前值实现动态文本（见 §10） |
 | `visible` / `visibleMethod(data)` | 条件显隐（`visibleMethod` 返回 `false` 表示隐藏） |
-| `disabledWhen(ctx)` / `readonlyWhen(ctx)` | 动态禁用 / 只读：依据当前表单数据求值（`ctx = { value, prop, data }`），render 期自动追踪依赖、随依赖字段变化实时切换；与静态 `itemRender.props.disabled / readonly` 为「或」关系（静态 `true` 恒生效）。只读仅对支持 `readonly` 的控件有效（如 ElInput），选择类控件请用禁用（见 §14） |
+| `disabledWhen(ctx)` / `readonlyWhen(ctx)` | 动态禁用 / 只读：依据当前表单数据求值（`ctx = { value, prop, data, formData, item }`），render 期自动追踪依赖、随依赖字段变化实时切换；与静态 `itemRender.props.disabled / readonly` 为「或」关系（静态 `true` 恒生效）。只读仅对支持 `readonly` 的控件有效（如 ElInput），选择类控件请用禁用（见 §14） |
 | `optionsSource` | 声明式异步选项：`{ deps, fetch, when?, clearValue?, debounce? }`——「输入/选择/切换 → 请求接口 → 刷新本字段 options」，内置 loading、防竞态、依赖变化自动清空本字段值（见 §14）。与 `itemRender.options` 互斥（配置后由 optionsSource 接管 options） |
 | `hiddenValue` | 项级：隐藏时提交值改写为该值（优先级高于表单级 `hiddenValue`） |
 | `modelModifiers` | v-model 修饰符（配置式渲染无法写模板 `v-model.trim`，在此声明）：`{ trim?: true, number?: true }`——`trim` 回写时去除首尾空白；`number` 尽力转数字（可解析则转、否则保留原字符串，同 Vue `looseToNumber` 语义）；组合时先 trim 再转数字。仅作用于字符串值，非字符串原样透传。`lazy` 不支持（组件场景请改用 `itemRender.events.change` 自行监听） |
 | `folding` | 是否为折叠表单项（配合 `collapseNode`） |
 | `itemProps` | 透传给 `<el-form-item>` 的额外属性 |
 | `titlePrefix`/`titleSuffix`/`titlePrefixTip`/`titleSuffixTip`/`titleBold` | 标题前后缀图标与提示；提示有值且未配置图标时，默认使用 `QuestionFilled` |
+
+**动态 placeholder**：`itemRender.props.placeholder` 为函数时，在渲染期传入 `ctx = { value, prop, data, formData, item }`。其中 `data` 与 `formData` 是同一个当前表单数据对象（与 `v-model` 同步），`item` 是当前项的完整配置；函数内读取的表单字段会被 Vue 追踪，依赖变化时自动更新。返回 `null` / `undefined` 按空字符串处理，其余结果会转为字符串；静态字符串写法与未配置 placeholder 时行为不变。
+
+```js
+{
+  prop: "name",
+  label: "姓名",
+  itemRender: {
+    name: "ElInput",
+    props: {
+      placeholder: (ctx) => {
+        if (ctx.formData.type === "company") {
+          return `请输入${ctx.item.label}（企业联系人）`;
+        }
+        return `请输入${ctx.item.label}`;
+      },
+    },
+  },
+}
+```
 
 **分组头**：`{ group: true, title, fold, collapsible, allToggle, render, slot, titleBold, titleStyle, children? }`。
 - `titleBold`：标题是否加粗（`true` → 700，`false` → 400，未设置 → 默认 600）；
@@ -318,7 +338,7 @@ const items = ref([
 
 ### ③ 与其他字段联动 / 级联（传函数）
 
-`options` 写成函数，接收 `ctx = { data, value, prop }`，其中 `ctx.data` 是**当前表单数据**。依据某个已选字段返回对应选项，依赖变化时自动重渲染。
+`options` 写成函数，接收 `ctx = { data, value, prop, formData, item }`，其中 `ctx.data` / `ctx.formData` 是**当前表单数据**。依据某个已选字段返回对应选项，依赖变化时自动重渲染。
 
 ```js
 const cityMap = {
@@ -487,7 +507,7 @@ watch(formData, () => {
 | 形态 | 写法 | 适用场景 |
 |---|---|---|
 | ① 字符串 | `prefix: "￥"` / `suffix: "个"` | 静态文本（单位、符号、量词） |
-| ② 渲染函数 | `(ctx, h) => VNode` | 需要读取当前值的**动态文本**，ctx = `{ value, prop, data }` |
+| ② 渲染函数 | `(ctx, h) => VNode` | 需要读取当前值的**动态文本**，ctx = `{ value, prop, data, formData, item }` |
 
 ### ① 静态文本（单位 / 符号）
 
@@ -521,7 +541,7 @@ watch(formData, () => {
 
 ### ② 动态文本（与当前值联动）
 
-函数形态第一个参数为 `ctx`，可读取 `ctx.value`（当前字段值）与 `ctx.data`（整个表单数据），实现「有 xxx 个」等动态描述；第二个参数 `h` 仅手写 VNode 时才需要，纯 JSX 可省略：
+函数形态第一个参数为 `ctx`，可读取 `ctx.value`（当前字段值）、`ctx.data` / `ctx.formData`（整个表单数据）与 `ctx.item`（当前项配置），实现「有 xxx 个」等动态描述；第二个参数 `h` 仅手写 VNode 时才需要，纯 JSX 可省略：
 
 ```js
 {
@@ -757,25 +777,96 @@ photos: ["https://example.com/a.png"]; // 文件名按 URL 末段自动推导
 | 方法 | 签名 | 说明 |
 |---|---|---|
 | `addItems(entries, position?)` | `entries: Object \| Object[]`；`position` 见下 | 新增一项或多项，返回 items 引用。新增字段的 formData 默认值**立即自动补全**（§5） |
-| `removeItems(target)` | `target: prop \| prop[] \| (item)=>boolean` | 递归删除任意深度的一项或多项；被删字段的 **formData 键同步清理**。删除分组头时删除整个子树，返回分组及全部后代并清理所有后代字段值 |
-| `updateItems(target, patch)` | `patch: Object \| (item)=>Object` | 递归更新任意深度的一项或多项，返回命中项数组。顶层键整体赋值；键含 `.` 时按路径深设（lodash `set`） |
+| `removeItems(target)` | `target` 支持 prop、label、`{ prop, label }` 组合、批量数组或谓词 | 递归删除任意深度的一项或多项；被删字段的 **formData 键同步清理**。删除分组头时删除整个子树，返回分组及全部后代并清理所有后代字段值 |
+| `updateItems(target, patch)` | `target` 支持 prop、label、`{ prop, label }` 组合、批量数组或谓词；`patch: Object \| (item)=>Object` | 递归更新任意深度的一项或多项，返回命中项数组。顶层键整体赋值；键含 `.` 时按路径深设（lodash `set`） |
 
-**target 选择器**（`removeItems / updateItems` 统一，均会递归遍历树形 `children`）：
+### 选择器写法（`updateItems` / `removeItems` 的 target，以及 `addItems` 的锚点）
+
+以下写法统一适用于 `updateItems(target, patch)`、`removeItems(target)`，以及 `addItems(entries, { before / after })` 的锚点：
 
 ```js
-"email"                       // 单个：按 item.prop 精确匹配
-["zip", "address"]            // 批量：多个 prop
-(it) => it.temporary === true // 谓词：还能选中无 prop 的分组头 / 插入项
+"email"                              // 按 prop 精确匹配
+"邮箱"                               // 全表无同值 prop 时，按 label 匹配
+{ label: "邮箱" }                    // 显式按 label（即使存在同值 prop 也不会混淆）
+{ prop: "email", label: "邮箱" }      // prop + label 组合（两者同时满足，唯一性更强）
+{ prop: "name" }                     // 显式按 prop
+(it) => it.temporary === true        // 谓词：还能选中无 prop 的分组头 / 插入项
+
+// updateItems / removeItems 的 target 还支持批量数组：
+["zip", "地址", { label: "备注" }, { prop: "email", label: "邮箱" }]
 ```
 
-**position（addItems）**：
+**匹配规则**：
 
-| 取值 | 含义 |
+- 字符串/数字：先按 `item.prop` 匹配；只有整个 items 中都没有该 `prop` 时才按 `item.label` 匹配。旧有 prop 写法不会因同值 label 扩大命中范围；需要强制按 label 时用 `{ label: "..." }`。
+- 对象 `{ prop?, label? }`：给出的条件必须同时满足；两个都给出时即 prop + label 组合。至少给出一个条件，空对象不命中。
+- `updateItems / removeItems`：label 重复时会命中所有相同 label 的项；需要精确到一项时使用 `{ prop, label }` 或谓词。
+- `addItems` 的 `before / after` 锚点只插入一次：多个项匹配时取深度优先遍历的第一个，重复 label 场景建议用 `{ prop, label }` 精确定位。
+- 所有选择器都会递归适用于分组内任意深度的字段项。
+
+### `addItems` 支持写法
+
+```js
+// entries：单个配置项或配置项数组
+formRef.value.addItems(newItem);
+formRef.value.addItems([fieldA, fieldB], "start");
+
+// position 的完整取值
+formRef.value.addItems(newItem, "end"); // 末尾（默认）
+formRef.value.addItems(newItem, "start"); // 顶层开头
+formRef.value.addItems(newItem, 2); // 顶层索引（越界自动钳制到 [0, length]）
+formRef.value.addItems(newItem, { after: "email" }); // prop 锚点
+formRef.value.addItems(newItem, { before: "邮箱" }); // 无同值 prop 时按 label
+formRef.value.addItems(newItem, { after: { label: "邮箱" } }); // 明确按 label
+formRef.value.addItems(newItem, { before: { prop: "email", label: "邮箱" } }); // prop + label
+formRef.value.addItems(newItem, { after: (it) => it.group === true }); // 谓词定位分组
+```
+
+| `position` | 含义 |
 |---|---|
 | `'end'`（默认） | 追加到顶层末尾 |
 | `'start'` | 插入顶层开头 |
 | `number` | 插入到顶层该索引（越界自动钳制到 `[0, length]`） |
-| `{ before: 'prop' }` / `{ after: 'prop' }` | 深度优先查找锚点，插到锚点所在的同级数组（嵌套字段即对应 `children`）；锚点不存在时回退追加顶层末尾 |
+| `{ before: selector }` / `{ after: selector }` | 深度优先查找**首个**匹配锚点，插到锚点所在的同级数组（嵌套字段即对应 `children`）；锚点不存在时回退追加顶层末尾 |
+
+> `entries` 是「要新增的配置项」，不参与匹配；`before / after` 的 `selector` 才使用上面的选择器写法。纯函数版本可直接从 `utils.js` 导入 `addItems(items, entries, position)`。
+
+### `updateItems` 支持写法
+
+```js
+// 1. prop（原有写法）
+formRef.value.updateItems("email", { visible: false });
+formRef.value.updateItems("email", { "itemRender.props.disabled": true });
+
+// 2. label：全表无同值 prop 时按 label；也可用对象显式指定
+formRef.value.updateItems("邮箱", { tip: "选填邮箱" });
+formRef.value.updateItems({ label: "邮箱" }, { tip: "选填邮箱" });
+
+// 3. prop + label 组合（两者同时满足）
+formRef.value.updateItems(
+  { prop: "email", label: "邮箱" },
+  { "itemRender.props.disabled": true },
+);
+
+// 4. 批量混合选择器
+formRef.value.updateItems(
+  ["zip", "地址", { label: "备注" }, { prop: "email", label: "邮箱" }],
+  { visible: false },
+);
+
+// 5. 谓词 target 与函数 patch
+formRef.value.updateItems(
+  (it) => it.prop?.startsWith("tmp_"),
+  (it) => ({ tip: `临时字段 ${it.label}` }),
+);
+```
+
+`patch` 支持两种形态：
+
+- **对象补丁**：顶层键整体赋值（如 `{ visible: false }`）；键含 `.` 时按路径深设（如 `'itemRender.props.disabled': true`）。
+- **函数补丁**：`(item) => patchObject`，按每个命中项动态生成补丁。
+
+`updateItems` 返回被更新的配置项数组；未命中时返回 `[]` 且不修改配置。
 
 ### 场景一：未满足条件时禁用 / 显示其他字段
 
@@ -963,7 +1054,7 @@ optionsSource: { deps: ["enabled"], when: (d) => d.enabled === true, fetch: () =
 },
 ```
 
-- `ctx = { value, prop, data }`（与函数形态 options 一致），`data` 为当前表单数据。
+- `ctx = { value, prop, data, formData, item }`（与函数形态 options 一致），`data` / `formData` 为当前表单数据，`item` 为当前项配置。
 - 求值发生在 render 期间，**依赖字段变化时自动重渲染**，无需 `watch` + `updateItems`。
 - 与静态 `itemRender.props.disabled / readonly` 为「或」关系：静态 `true` 恒生效，动态侧只追加不覆盖。
 - `readonly` 仅对支持该属性的控件有效（ElInput 等）；ElSelect / ElDatePicker 等选择类控件请用 `disabledWhen`。

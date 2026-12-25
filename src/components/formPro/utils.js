@@ -748,16 +748,65 @@ export const mergeModelValue = ({
 // 三个方法均「原地修改」items 数组（保持引用，父级 ref 自动响应），
 // 单/批量统一入口，O(n) 单次遍历完成，避免逐项 find 的 O(n·k) 开销。
 
+// 把单个选择器加入匹配集合：
+// - 对象 { prop?, label? }：已给的字段之间为「与」关系（两者组合可精确定位）
+// - 基本类型：若全表存在同值 prop 则按 prop 匹配（兼容原语义），否则按 label 匹配
+// - 函数：原样加入谓词（可定位无 prop 的分组头 / 插入项）
+const addItemSelector = (selector, groups, allProps) => {
+  if (selector == null) {
+    groups.propSet.add(selector);
+    return;
+  }
+  if (isFunction(selector)) {
+    groups.predicates.push(selector);
+    return;
+  }
+  if (!isPlainObject(selector)) {
+    (allProps.has(selector) ? groups.propSet : groups.labelSet).add(selector);
+    return;
+  }
+  const hasProp = selector.prop !== undefined;
+  const hasLabel = selector.label !== undefined;
+  if (hasProp && hasLabel) groups.pairs.push([selector.prop, selector.label]);
+  else if (hasProp) groups.propSet.add(selector.prop);
+  else if (hasLabel) groups.labelSet.add(selector.label);
+};
+
 /**
- * 把「目标选择器」归一化为 item 谓词：
- *   string            → 按 item.prop 精确匹配（单个）
- *   (string|number)[] → 批量匹配多个 prop
- *   Function          → 原样作为谓词 (item) => boolean（可定位无 prop 的分组头/插入项）
+ * 把「目标选择器」编译为 item 谓词（flatItems 为当前配置的扁平项）：
+ *   string|number               → prop 优先；全表无此 prop 时按 label 匹配
+ *   { prop?, label? }            → 按给定字段精确匹配；prop+label 组合同时满足
+ *   Array                       → 批量选择器数组（可混合 prop / label / 对象）
+ *   Function                    → 原样作为谓词 (item) => boolean
+ * 重复 label 会命中所有同 label 项；需要唯一命中时使用 prop、label 组合或谓词。
  */
-const toItemMatcher = (target) => {
+const createItemMatcher = (target, flatItems = []) => {
   if (isFunction(target)) return target;
-  const props = new Set(castArray(target));
-  return (item) => item != null && props.has(item.prop);
+  const selectors = castArray(target);
+  const propSet = new Set();
+  const labelSet = new Set();
+  const pairs = [];
+  const predicates = [];
+  const groups = { propSet, labelSet, pairs, predicates };
+  const needsPropLookup = selectors.some(
+    (selector) =>
+      selector != null && !isFunction(selector) && !isPlainObject(selector),
+  );
+  const allProps = new Set();
+  if (needsPropLookup) {
+    for (const item of flatItems) allProps.add(item?.prop);
+  }
+  for (const selector of selectors) {
+    addItemSelector(selector, groups, allProps);
+  }
+  return (item) => {
+    if (item == null) return false;
+    if (propSet.has(item.prop) || labelSet.has(item.label)) return true;
+    for (const [prop, label] of pairs) {
+      if (item.prop === prop && item.label === label) return true;
+    }
+    return predicates.some((predicate) => predicate(item));
+  };
 };
 
 /**
@@ -796,27 +845,31 @@ const resolveInsertIndex = (items, position) => {
  *
  * @param {Array}          items    配置数组（原地修改并返回）
  * @param {Object|Array}   entries  单个 item 或 item 数组（null/undefined 项自动过滤）
- * @param {string|number|Object} [position='end'] 插入位置，见 resolveInsertIndex
+ * @param {string|number|Object} [position='end'] 插入位置，见 resolveInsertIndex；
+ *   before / after 的值支持 createItemMatcher 选择器（prop / label / { prop, label } / 谓词）
  * @returns {Array} 同一个 items 引用
  *
  * @example
  * addItems(items, { prop: 'phone', label: '电话', itemRender: { name: 'ElInput' } }, { after: 'email' })
  * addItems(items, [itemA, itemB], { before: 'address' })
+ * addItems(items, item, { after: '邮箱' }) // 无同值 prop 时按 label
+ * addItems(items, item, { before: { prop: 'name', label: '姓名' } })
  */
 export const addItems = (items, entries, position = "end") => {
   if (!Array.isArray(items)) return items;
   const list = castArray(entries).filter((it) => it != null);
   if (!list.length) return items;
 
-  // before / after 深度优先查找锚点，并插入锚点所在的同级 children；
-  // start / end / number 仍只操作顶层，保持旧 API 语义不变。
+  // before / after 使用与 updateItems 相同的选择器，深度优先查找首个锚点，
+  // 并插入锚点所在的同级 children；start / end / number 仍只操作顶层。
   if (isPlainObject(position) && ("before" in position || "after" in position)) {
     const after = position.after !== undefined;
     const anchor = position.before !== undefined ? position.before : position.after;
+    const match = createItemMatcher(anchor, flattenFormItems(items));
     const insertAtAnchor = (level) => {
       for (let i = 0; i < level.length; i++) {
         const item = level[i];
-        if (item?.prop === anchor) {
+        if (match(item)) {
           level.splice(after ? i + 1 : i, 0, ...list);
           return true;
         }
@@ -835,7 +888,7 @@ export const addItems = (items, entries, position = "end") => {
  * 删除配置项（单个或批量），原地修改。
  *
  * @param {Array}                 items   配置数组（原地修改）
- * @param {string|number|Array|Function} target 目标选择器，见 toItemMatcher
+ * @param {string|number|Object|Array|Function} target 目标选择器，见 createItemMatcher
  * @returns {Array} 实际被删除的项（按原顺序）；无命中返回 []
  *
  * @example
@@ -845,7 +898,9 @@ export const addItems = (items, entries, position = "end") => {
  */
 export const removeItems = (items, target) => {
   if (!Array.isArray(items) || target == null) return [];
-  const match = toItemMatcher(target);
+  const match = isFunction(target)
+    ? target
+    : createItemMatcher(target, flattenFormItems(items));
   const removed = [];
   const removeFromLevel = (level) => {
     for (let i = 0; i < level.length; i++) {
@@ -880,7 +935,7 @@ const applyItemPatch = (item, patch) => {
  * 更新配置项（单个或批量），原地修改。
  *
  * @param {Array}                 items  配置数组（原地修改）
- * @param {string|number|Array|Function} target 目标选择器，见 toItemMatcher
+ * @param {string|number|Object|Array|Function} target 目标选择器，见 createItemMatcher
  * @param {Object|Function}      patch  补丁对象，或 (item) => 补丁对象 的生成函数：
  *   - 顶层键整体赋值：{ visible: false }、{ titleBold: true }
  *   - 点路径深设：{ 'itemRender.props.disabled': true }、
@@ -894,9 +949,10 @@ const applyItemPatch = (item, patch) => {
  */
 export const updateItems = (items, target, patch) => {
   if (!Array.isArray(items) || target == null || patch == null) return [];
-  const match = toItemMatcher(target);
+  const flatItems = flattenFormItems(items);
+  const match = createItemMatcher(target, flatItems);
   const touched = [];
-  for (const item of flattenFormItems(items)) {
+  for (const item of flatItems) {
     if (!match(item)) continue;
     applyItemPatch(item, isFunction(patch) ? patch(item) : patch);
     touched.push(item);

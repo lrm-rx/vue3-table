@@ -264,7 +264,16 @@ const items = ref([
     modelModifiers: { trim: true },
     itemRender: {
       name: "ElInput",
-      props: { placeholder: "请输入姓名", clearable: true },
+      props: {
+        clearable: true,
+        // 函数型 placeholder：读取 v-model 表单数据与当前项配置，依赖变化自动更新
+        placeholder: (ctx) => {
+          if (ctx.formData.type === "company") {
+            return `请输入${ctx.item.label}（企业联系人）`;
+          }
+          return `请输入${ctx.item.label}`;
+        },
+      },
     },
   },
   {

@@ -549,6 +549,242 @@ describe("FormPro 配置式表单", () => {
     expect(options.map((o) => o.props("label"))).toEqual(["管理员", "访客"]);
   });
 
+  it("动态 placeholder：函数读取 ctx 中的配置与表单模型，并随依赖字段、当前值实时更新", async () => {
+    const formData = ref({ type: "personal", name: "", age: 18 });
+    const items = [
+      { prop: "type", label: "类型", itemRender: { name: "ElInput" } },
+      {
+        prop: "name",
+        label: "姓名",
+        itemRender: {
+          name: "ElInput",
+          props: {
+            clearable: true,
+            placeholder: (ctx) => {
+              if (ctx.formData.type === "company") {
+                return ctx.value ? `姓名：${ctx.value}` : "姓名（企业）";
+              }
+              return `请输入${ctx.item.label}`;
+            },
+          },
+        },
+      },
+    ];
+    const captured = [];
+    const resolvePlaceholder = items[1].itemRender.props.placeholder;
+    items[1].itemRender.props.placeholder = (ctx) => {
+      captured.push(ctx);
+      return resolvePlaceholder(ctx);
+    };
+    const wrapper = mount(
+      {
+        components: { FormPro },
+        setup: () => ({ formData, items }),
+        template: '<FormPro v-model="formData" :items="items" />',
+      },
+      { global: globalConfig },
+    );
+    await flushPromises();
+    expect(wrapper.findAll("input")[1].attributes("placeholder")).toBe("请输入姓名");
+
+    await wrapper.findAll("input")[0].setValue("company");
+    await flushPromises();
+    expect(wrapper.findAll("input")[1].attributes("placeholder")).toBe("姓名（企业）");
+
+    await wrapper.findAll("input")[1].setValue("李四");
+    await flushPromises();
+    expect(wrapper.findAll("input")[1].attributes("placeholder")).toBe("姓名：李四");
+    const ctx = captured.at(-1);
+    expect(ctx.prop).toBe("name");
+    expect(ctx.value).toBe("李四");
+    expect(ctx.data).toBe(ctx.formData);
+    expect(ctx.formData).toMatchObject({ type: "company", name: "李四", age: 18 });
+    expect(ctx.item.label).toBe("姓名");
+    expect(ctx.item.itemRender.props.clearable).toBe(true);
+    expect(
+      wrapper.findAllComponents({ name: "ElInput" })[1].props("placeholder"),
+    ).toBe("姓名：李四");
+  });
+
+  it("动态 placeholder：兼容静态字符串、空值兜底和其他控件，并扩展 options 上下文", async () => {
+    let optionCtx;
+    const wrapper = mountFormPro({
+      modelValue: {
+        city: "",
+        birthday: "",
+        count: "",
+        plain: "",
+      },
+      items: [
+        {
+          prop: "city",
+          label: "城市",
+          itemRender: {
+            name: "ElSelect",
+            props: {
+              placeholder: (ctx) => `请选择${ctx.item.label}`,
+            },
+            options: (ctx) => {
+              optionCtx = ctx;
+              return ["广州", "深圳"];
+            },
+          },
+        },
+        {
+          prop: "birthday",
+          label: "生日",
+          itemRender: {
+            name: "ElDatePicker",
+            props: { type: "date", placeholder: () => null },
+          },
+        },
+        {
+          prop: "count",
+          label: "数量",
+          itemRender: { name: "ElInput", props: { placeholder: () => 123 } },
+        },
+        {
+          prop: "plain",
+          label: "固定提示",
+          itemRender: { name: "ElInput", props: { placeholder: "静态 placeholder" } },
+        },
+      ],
+    });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "ElSelect" }).props("placeholder")).toBe(
+      "请选择城市",
+    );
+    expect(wrapper.findComponent({ name: "ElDatePicker" }).props("placeholder")).toBe("");
+    expect(wrapper.find('input[placeholder="123"]').exists()).toBe(true);
+    expect(wrapper.find('input[placeholder="静态 placeholder"]').exists()).toBe(true);
+    expect(optionCtx.formData).toBe(optionCtx.data);
+    expect(optionCtx.item.prop).toBe("city");
+    expect(optionCtx.formData.city).toBe("");
+  });
+
+  it("动态 placeholder：父级直接修改 v-model 与 resetFields 后自动刷新", async () => {
+    const formData = ref({ type: "personal", name: "" });
+    const items = [
+      { prop: "type", label: "类型", itemRender: { name: "ElInput" } },
+      {
+        prop: "name",
+        label: "姓名",
+        itemRender: {
+          name: "ElInput",
+          props: {
+            placeholder: (ctx) =>
+              ctx.formData.type === "company"
+                ? "企业联系人姓名"
+                : "请输入姓名",
+          },
+        },
+      },
+    ];
+    const wrapper = mount(
+      {
+        components: { FormPro },
+        setup: () => ({ formData, items }),
+        template: '<FormPro v-model="formData" :items="items" />',
+      },
+      { global: globalConfig },
+    );
+    await flushPromises();
+    await wrapper.findAll("input")[1].setValue("李四");
+    await flushPromises();
+    expect(wrapper.findAll("input")[1].attributes("placeholder")).toBe("请输入姓名");
+
+    // 模拟父级（例如接口回填）直接替换 v-model，而非输入控件自身触发。
+    formData.value.type = "company";
+    await flushPromises();
+    expect(wrapper.findAll("input")[1].attributes("placeholder")).toBe(
+      "企业联系人姓名",
+    );
+
+    wrapper.findComponent(FormPro).vm.resetFields();
+    await flushPromises();
+    expect(wrapper.findAll("input")[1].attributes("placeholder")).toBe("请输入姓名");
+    wrapper.unmount();
+  });
+
+  it("动态 placeholder：updateItems 可切换静态与函数配置，函数随依赖字段更新", async () => {
+    const items = [
+      {
+        prop: "name",
+        label: "姓名",
+        itemRender: { name: "ElInput", props: { placeholder: "静态提示" } },
+      },
+      { prop: "source", label: "来源", itemRender: { name: "ElInput" } },
+    ];
+    const wrapper = mountFormPro({
+      modelValue: { name: "", source: "A" },
+      items,
+    });
+    await flushPromises();
+    expect(wrapper.findAll("input")[0].attributes("placeholder")).toBe("静态提示");
+
+    wrapper.vm.updateItems("name", {
+      "itemRender.props.placeholder": (ctx) =>
+        `${ctx.item.label}-${ctx.formData.source}`,
+    });
+    await flushPromises();
+    expect(wrapper.findAll("input")[0].attributes("placeholder")).toBe("姓名-A");
+
+    await wrapper.findAll("input")[1].setValue("B");
+    await flushPromises();
+    expect(wrapper.findAll("input")[0].attributes("placeholder")).toBe("姓名-B");
+
+    wrapper.vm.updateItems("name", {
+      "itemRender.props.placeholder": "再次静态",
+    });
+    await flushPromises();
+    expect(wrapper.findAll("input")[0].attributes("placeholder")).toBe("再次静态");
+    wrapper.unmount();
+  });
+
+  it("动态 placeholder：嵌套分组与 ElSelectV2 同样随 v-model 更新", async () => {
+    const formData = ref({ kind: "a", city: "" });
+    const items = [
+      { prop: "kind", label: "类别", itemRender: { name: "ElInput" } },
+      {
+        group: true,
+        title: "嵌套分组",
+        children: [
+          {
+            prop: "city",
+            label: "城市",
+            itemRender: {
+              name: "ElSelectV2",
+              props: {
+                placeholder: (ctx) => `${ctx.item.label}-${ctx.formData.kind}`,
+              },
+              options: [
+                { label: "广州", value: "gz" },
+                { label: "深圳", value: "sz" },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    const wrapper = mount(
+      {
+        components: { FormPro },
+        setup: () => ({ formData, items }),
+        template: '<FormPro v-model="formData" :items="items" />',
+      },
+      { global: globalConfig },
+    );
+    await flushPromises();
+    const v2 = wrapper.findComponent({ name: "ElSelectV2" });
+    expect(v2.exists()).toBe(true);
+    expect(v2.props("placeholder")).toBe("城市-a");
+
+    await wrapper.findAll("input")[0].setValue("b");
+    await flushPromises();
+    expect(v2.props("placeholder")).toBe("城市-b");
+    wrapper.unmount();
+  });
+
   it("选项归一化：字符串数组 + fieldNames 自定义字段名", async () => {
     const wrapper = mountFormPro({
       modelValue: { province: "广东", type: "company" },
@@ -2467,6 +2703,38 @@ describe("FormPro 配置式表单", () => {
       expect(wrapper.vm.formData.notify).toBe(false);
     });
 
+    it("addItems：before/after 锚点支持 label、prop+label 与谓词", async () => {
+      const wrapper = mountFormPro({
+        modelValue: {},
+        items: dynamicItems(),
+      });
+      await flushPromises();
+      wrapper.vm.addItems(
+        { prop: "byLabel", label: "按label", itemRender: { name: "ElInput" } },
+        { after: "姓名" },
+      );
+      wrapper.vm.addItems(
+        { prop: "byCombo", label: "组合", itemRender: { name: "ElInput" } },
+        { before: { prop: "age", label: "年龄" } },
+      );
+      wrapper.vm.addItems(
+        { prop: "byPredicate", label: "谓词", itemRender: { name: "ElInput" } },
+        { before: (item) => item.prop === "enabled" },
+      );
+      await flushPromises();
+      expect(labels(wrapper)).toEqual([
+        "姓名",
+        "按label",
+        "组合",
+        "年龄",
+        "谓词",
+        "启用",
+      ]);
+      expect(wrapper.vm.formData.byLabel).toBe("");
+      expect(wrapper.vm.formData.byCombo).toBe("");
+      expect(wrapper.vm.formData.byPredicate).toBe("");
+    });
+
     it("removeItems：单个删除后 DOM 移除，formData 键同步清理", async () => {
       const wrapper = mountFormPro({
         modelValue: { name: "张三", age: 28 },
@@ -2548,6 +2816,41 @@ describe("FormPro 配置式表单", () => {
       });
       await flushPromises();
       expect(disabledCount()).toBe(0);
+    });
+
+    it("updateItems：支持 label、prop+label 组合及混合数组选择器", async () => {
+      const wrapper = mountFormPro({
+        modelValue: { name: "", phone: "", addr: "", alt: "" },
+        items: [
+          { prop: "name", label: "姓名", itemRender: { name: "ElInput", props: { placeholder: "姓名" } } },
+          { prop: "phone", label: "联系电话", itemRender: { name: "ElInput", props: { placeholder: "联系电话" } } },
+          { prop: "addr", label: "电话", itemRender: { name: "ElInput", props: { placeholder: "电话" } } },
+          { prop: "alt", label: "备用", itemRender: { name: "ElInput", props: { placeholder: "备用" } } },
+        ],
+      });
+      await flushPromises();
+      const patch = { "itemRender.props.disabled": true };
+      expect(wrapper.vm.updateItems("备用", patch).map((i) => i.prop)).toEqual(["alt"]);
+      expect(
+        wrapper.vm
+          .updateItems({ prop: "addr", label: "电话" }, patch)
+          .map((i) => i.prop),
+      ).toEqual(["addr"]);
+      expect(
+        wrapper.vm
+          .updateItems(["姓名", { prop: "phone", label: "联系电话" }], patch)
+          .map((i) => i.prop),
+      ).toEqual(["name", "phone"]);
+      await flushPromises();
+      const disabled = wrapper
+        .findAll("input")
+        .filter((input) => input.attributes("disabled") !== undefined);
+      expect(disabled.map((input) => input.attributes("placeholder"))).toEqual([
+        "姓名",
+        "联系电话",
+        "电话",
+        "备用",
+      ]);
     });
 
     it("updateItems：批量 visible=false 一次隐藏多项，恢复后顺序不变", async () => {

@@ -166,12 +166,15 @@ const tipRows = computed(() =>
 // 无 tip 字段时不挂行级捕获监听，避免无需求的表单承担每次聚焦/点击的事件代理开销。
 const hasTipFields = computed(() => tipRows.value.size > 0);
 
-const renderFieldControl = (item) => {
-  const ctx = {
-    value: props.formData[item.prop],
-    prop: item.prop,
-    data: props.formData,
-  };
+const createFieldContext = (item) => ({
+  value: props.formData[item.prop],
+  prop: item.prop,
+  data: props.formData,
+  formData: props.formData,
+  item,
+});
+
+const renderFieldControl = (item, ctx) => {
   if (typeof item.render === "function") return item.render(ctx, h);
   const slotName = item.slot || item.prop;
   if (slots[slotName]) return slots[slotName](ctx);
@@ -214,6 +217,35 @@ const renderItemOptions = (ir, ctx) => {
   });
 };
 
+// placeholder 函数仅在渲染期求值：读取的 formData 字段会被 Vue 追踪，依赖变化自动重渲染。
+// 只处理 placeholder；其余 props 保持原样透传，避免误调用普通函数类型的 prop。
+const resolveItemRenderPlaceholder = (placeholder, ctx) => {
+  if (typeof placeholder !== "function") return placeholder;
+  const value = placeholder(ctx);
+  return value == null ? "" : String(value);
+};
+
+// 虚拟滚动下拉（ElSelectV2）的选项只能通过 props.options 传入，不接收 el-option 子节点。
+// 配置了 itemRender.options 时归一化后接管（含空数组）；未配置时沿用原生 options，并兜底空数组。
+const applyVirtualSelectProps = (ir, ctx, bindProps) => {
+  const rawOptions = isRef(ir.options) ? ir.options.value : ir.options;
+  if (rawOptions == null) {
+    bindProps.options = ir.props?.options ?? [];
+    return;
+  }
+  const list = resolveFieldOptions(rawOptions, ctx);
+  const normalized = normalizeVirtualOptions(list, ir.fieldNames);
+  bindProps.options = normalized;
+  if (normalized === list) return;
+  // 归一化返回新数组（自定义 fieldNames 或标量选项）时，覆盖原生映射中的 label/value，
+  // 同时保留其余映射（如 disabled），避免两套映射冲突导致选项显示空白。
+  bindProps.props = {
+    ...(ir.props?.props || {}),
+    label: "label",
+    value: "value",
+  };
+};
+
 const renderByItemRender = (ir, item, ctx) => {
   const comp = resolveItemRenderComponent(ir.name);
   // 内部 v-model 绑定放在 ir.props 之后，确保用户在 itemRender.props 中误写
@@ -223,6 +255,12 @@ const renderByItemRender = (ir, item, ctx) => {
     modelValue: ctx.value,
     "onUpdate:modelValue": (v) => setField(item.prop, v, item),
   };
+  if (typeof ir.props?.placeholder === "function") {
+    bindProps.placeholder = resolveItemRenderPlaceholder(
+      ir.props.placeholder,
+      ctx,
+    );
+  }
   // 内置 UploadPro：向父级上报组件实例（el=null 时清理），
   // 供 FormPro 统一登记并暴露 uploadRefs / getUpload(prop) 及上传实例方法代理
   if (comp === UploadPro) {
@@ -234,30 +272,8 @@ const renderByItemRender = (ir, item, ctx) => {
   const dynState = resolveDynamicControlState(item, ctx);
   if (dynState.disabled) bindProps.disabled = true;
   if (dynState.readonly) bindProps.readonly = true;
-  // 虚拟滚动下拉（ElSelectV2）：选项必须通过 props.options 传入，且只接受对象数组，
-  // 不接受 el-option 子节点。itemRender.options 配置后接管（含空数组，语义与 optionsSource
-  // 一致）；未配置时沿用用户原生的 itemRender.props.options；两者都没有时兜底空数组——
-  // options 是 ElSelectV2 的必填 prop，缺失会导致组件内部断言失败、整页渲染中断。
   const virtualSelect = isVirtualSelect(ir.name);
-  if (virtualSelect) {
-    const rawOptions = isRef(ir.options) ? ir.options.value : ir.options;
-    if (rawOptions == null) {
-      bindProps.options = ir.props?.options ?? [];
-    } else {
-      const list = resolveFieldOptions(rawOptions, ctx);
-      const normalized = normalizeVirtualOptions(list, ir.fieldNames);
-      bindProps.options = normalized;
-      // 归一化返回新数组 = 选项已标准化为 label / value（自定义 fieldNames 或标量选项）：
-      // 此时覆盖 ElSelectV2 原生的字段映射，保证 fieldNames 优先于 itemRender.props.props
-      if (normalized !== list) {
-        bindProps.props = {
-          ...(ir.props?.props || {}),
-          label: "label",
-          value: "value",
-        };
-      }
-    }
-  }
+  if (virtualSelect) applyVirtualSelectProps(ir, ctx, bindProps);
   const children = virtualSelect ? [] : renderItemOptions(ir, ctx);
   let node = h(comp, bindProps, children.length ? () => children : undefined);
   if (ir.events && typeof ir.events === "object") {
@@ -342,7 +358,7 @@ const buildLabel = (item) => {
 // —— 控件前后缀（prefix / suffix）：在 el-form-item 内容区、控件的前后渲染文本/元素 ——
 // 支持两种形态：
 //   ① 字符串 → 渲染为纯文本（如 "￥"、"个"、"元"）
-//   ② 函数 (ctx, h) => VNode → 自定义渲染，ctx = { value, prop, data }，
+//   ② 函数 (ctx, h) => VNode → 自定义渲染，ctx = { value, prop, data, formData, item }，
 //      可读取当前字段值与表单数据，实现「有 xxx 个」等动态文本。
 // 应用场景：输入框前加货币符号、后加单位；或展示与当前值联动的描述文本。
 const resolveFieldAffix = (val, ctx) => {
@@ -352,12 +368,8 @@ const resolveFieldAffix = (val, ctx) => {
 };
 
 const renderFieldContent = (item) => {
-  const ctx = {
-    value: props.formData[item.prop],
-    prop: item.prop,
-    data: props.formData,
-  };
-  const control = renderFieldControl(item);
+  const ctx = createFieldContext(item);
+  const control = renderFieldControl(item, ctx);
   const prefixNode = resolveFieldAffix(item.prefix, ctx);
   const suffixNode = resolveFieldAffix(item.suffix, ctx);
   // 静态字符串后缀即「单位」：参与表单级单位槽宽测量（类名供 index.vue 查询），

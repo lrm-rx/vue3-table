@@ -891,7 +891,7 @@ describe("formPro utils", () => {
       expect(items.at(-1).prop).toBe("last");
     });
 
-    it("updateItems 递归更新任意深度字段", () => {
+    it("updateItems 递归更新任意深度字段（含 label / prop+label 组合）", () => {
       const items = nestedItems();
       const touched = updateItems(items, "b", { visible: false, "itemRender.props.disabled": true });
       expect(touched).toHaveLength(1);
@@ -900,6 +900,12 @@ describe("formPro utils", () => {
         visible: false,
         itemRender: { props: { disabled: true } },
       });
+      const byLabel = updateItems(items, { label: "b" }, { tip: "嵌套 label" });
+      expect(byLabel.map((i) => i.prop)).toEqual(["b"]);
+      expect(items[0].children[1].children[0].tip).toBe("嵌套 label");
+      expect(
+        updateItems(items, { prop: "a", label: "a" }, { tip: "嵌套组合" })[0].tip,
+      ).toBe("嵌套组合");
     });
 
     it("删除字段只移除自身，删除分组则返回并移除整个后代子树", () => {

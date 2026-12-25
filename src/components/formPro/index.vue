@@ -823,14 +823,15 @@ const ownExposed = {
   toFormData,
   // —— 运行时动态增删改 items（配置项联动：禁用/显隐/异步 options 等）——
   // 原地修改父级传入的 items 数组（保持引用，父级 ref 自动响应式更新）。
-  // position：'end' | 'start' | number | { before: prop } | { after: prop }
+  // position：'end' | 'start' | number | { before: selector } | { after: selector }
+  // 锚点 selector 支持 prop、label、{ prop, label } 组合与谓词（与 updateItems 一致）
   addItems: (entries, position) => {
     addItemsConfig(props.items, entries, position);
     // 立即为新增字段补全 formData 默认值，无需等待 items watcher 的下一个 tick
     fillMissingDefaults();
     return props.items;
   },
-  // target：prop | prop[] | (item)=>boolean；返回被删除的项
+  // target：prop | label | { prop, label } 组合 | 混合数组 | (item)=>boolean；返回被删除的项
   removeItems: (target) => {
     const removed = removeItemsConfig(props.items, target);
     // 同步清理被删字段的值，避免提交数据残留「孤儿值」（删除响应式键自动回抛父级）
