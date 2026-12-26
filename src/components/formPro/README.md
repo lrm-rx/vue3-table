@@ -1092,8 +1092,9 @@ FormPro 内部维护一份 `formData`（为补全默认值、隐藏值保留等�
 
 | 维度 | 常规 | 紧凑（compact） |
 |---|---|---|
-| item 垂直间隔 | 18px | **6px**；若所在可视行内**任一项配置了 `tip`**，则整行保持默认间隔——tip 文案悬浮于控件下方（绝对定位），需要原生间隔容纳，且保证同行各项水平对齐 |
+| item 垂直间隔 | 18px | **6px**；若所在可视行内**任一项配置了 `tip`**，则整行保持默认间隔（容纳该行提示）；compact 下 tip 进入流式布局，所在 item 高度会随提示实际行数撑开，下一行自动下移 |
 | label 与控件距离 | label 右内边距 12px / label-top 下外边距 8px | **减半**：`labelPosition` 为 `left`/`right` 时右内边距 6px；`top` 时下外边距 4px |
+| 填写提示 `tip` | 控件下方单行显示，超出内容宽度时显示省略号（`nowrap + ellipsis`） | **自动换行**：仅含 tip 的字段列按列宽折行（`white-space: normal`、`overflow-wrap: anywhere`，无需在文案中写 `\n`），并改为普通流式布局参与行高，多行提示不会覆盖下一行；tip 自身保留 `padding-right: 12px`，列间文字间隔不依赖 `gutter`。非 compact 保持原单行省略 |
 | 校验错误提示 | 控件下方 `.el-form-item__error` 文案 | **el-tooltip** 锚定在 item 右上角（`placement="top-end"`）：error 主色调背景、白色文字、内边距 2px；z-index 按「所在层」动态计算——位于 el-dialog 内时取**该 dialog 遮罩层 z-index + 1**（无论其 z-index 多大都浮在本层内容之上，但允许被后续打开的嵌套 dialog 遮挡，不越层）；不在 dialog 内时为 32 位整型最大值 |
 | 错误提示时长 | 持续显示 | 展示 `errorTipDuration` 秒（默认 **3**）后自动隐藏；`<=0` 表示不自动隐藏 |
 
@@ -1101,6 +1102,7 @@ FormPro 内部维护一份 `formData`（为补全默认值、隐藏值保留等�
 
 - 错误 tooltip 由 `validate` 事件驱动：校验不通过即显示并重新计时；字段恢复通过、`clearValidate` / `resetFields` 时立即隐藏。tooltip 为受控模式，hover / 点击等交互不会改变其显隐。
 - 自动隐藏**只收起气泡，从不清除校验状态**——`el-form-item` 的 `is-error` 类保留，控件的错误样式（如输入框红色边框）在 tooltip 隐藏后不变，直到重新校验通过。
+- compact 模式的 tip 换行仅作用于 `compact=true` 且配置了 `tip` 的字段列；提示文案由 CSS 自动折行，不需要也不应在文案中插入 `\n`。非 compact 模式保持原有单行省略行为。
 - 紧凑模式下原生错误文案由样式隐藏，原有「错误文案 title 悬浮补全」等能力随之不参与渲染，其余能力（tip 填写提示、分组、动态显隐等）不受影响。
 
 ---

@@ -996,7 +996,29 @@ defineExpose(ownExposed);
     padding-right: 0;
   }
 
-  // 3. 原生校验错误文案隐藏：错误提示改由 el-tooltip 在 item 右上角展示（见 FormBlock）。
+  // 3. compact 多列 tip：仅含 tip 的字段列允许按列宽自动换行，并改为流式布局参与行高，
+  //    避免绝对定位多行文案覆盖下一行。padding-right 留出独立的列间文字间隔，
+  //    不依赖列 gutter；非 compact 仍沿用基础单行省略样式。
+  :deep(.form-pro__col--tip-wrap .el-form-item__content) {
+    flex-wrap: wrap;
+  }
+  :deep(.form-pro__col--tip-wrap .form-pro__field-tip) {
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
+    flex: 0 0 100%;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding-right: 12px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+
+  // 4. 原生校验错误文案隐藏：错误提示改由 el-tooltip 在 item 右上角展示（见 FormBlock）。
   //    仅隐藏文案元素，el-form-item 的 is-error 校验状态不受影响（控件红色边框保持）。
   :deep(.el-form-item__error) {
     display: none;

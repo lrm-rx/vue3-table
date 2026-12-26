@@ -543,6 +543,7 @@ const renderFieldEntry = (entry, idx) => {
   const rowIdx = entryRowIndexes.value[idx] ?? 0;
   const colClass = {
     "form-pro__col--tight": props.compact && !tipRows.value.has(rowIdx),
+    "form-pro__col--tip-wrap": props.compact && hasTip,
   };
   const errorTipNode = renderErrorTip(item);
   return h(ElCol, { span, class: colClass }, () =>

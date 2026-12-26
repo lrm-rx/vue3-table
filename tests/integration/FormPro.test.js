@@ -3405,6 +3405,7 @@ describe("FormPro 配置式表单", () => {
       await flushPromises();
       expect(wrapper.find(".form-pro--compact").exists()).toBe(false);
       expect(wrapper.findAll(".form-pro__col--tight").length).toBe(0);
+      expect(wrapper.findAll(".form-pro__col--tip-wrap").length).toBe(0);
       fail(wrapper, "name");
       await flushPromises();
       expect(popper()).toBeNull();
@@ -3430,6 +3431,64 @@ describe("FormPro 配置式表单", () => {
       expect(colOf("城市").classes()).not.toContain("form-pro__col--tight");
       expect(colOf("电话").classes()).toContain("form-pro__col--tight");
       wrapper.unmount();
+    });
+
+    it("compact：仅含 tip 的字段列启用换行流式布局，非 compact 保持单行省略", async () => {
+      const wrapper = mountFormPro({
+        modelValue: {},
+        compact: true,
+        alwaysShowTip: true,
+        items: compactItems(),
+      });
+      await flushPromises();
+      const colOf = (label) =>
+        wrapper
+          .findAllComponents({ name: "ElCol" })
+          .find(
+            (c) =>
+              c.findComponent({ name: "ElFormItem" }).props("label") === label,
+          );
+      expect(colOf("城市").classes()).toContain("form-pro__col--tip-wrap");
+      expect(colOf("姓名").classes()).not.toContain("form-pro__col--tip-wrap");
+      expect(colOf("电话").classes()).not.toContain("form-pro__col--tip-wrap");
+      expect(colOf("城市").find(".form-pro__field-tip").exists()).toBe(true);
+
+      // 非 compact：不启用换行布局类，基础样式的 nowrap + ellipsis 继续生效。
+      await wrapper.setProps({ compact: false });
+      await flushPromises();
+      expect(wrapper.findAll(".form-pro__col--tip-wrap").length).toBe(0);
+      expect(wrapper.find(".form-pro__field-tip").exists()).toBe(true);
+      wrapper.unmount();
+
+      // jsdom 不计算 scoped 样式，用源码契约守护 compact 覆盖样式与基础样式边界。
+      const { readFileSync } = await import("node:fs");
+      const { resolve } = await import("node:path");
+      const indexSrc = readFileSync(
+        resolve(process.cwd(), "src/components/formPro/index.vue"),
+        "utf-8",
+      );
+      const blockSrc = readFileSync(
+        resolve(process.cwd(), "src/components/formPro/FormBlock.vue"),
+        "utf-8",
+      );
+      expect(indexSrc).toMatch(
+        /\.form-pro--compact\s*\{[\s\S]*?\.form-pro__col--tip-wrap \.el-form-item__content\)\s*\{[\s\S]*?flex-wrap:\s*wrap/,
+      );
+      const tipCss = indexSrc.match(
+        /\.form-pro--compact\s*\{[\s\S]*?\.form-pro__col--tip-wrap \.form-pro__field-tip\)\s*\{([\s\S]*?)\}/,
+      )?.[1];
+      expect(tipCss).toBeTruthy();
+      expect(tipCss).toMatch(/position:\s*relative/);
+      expect(tipCss).toMatch(/flex:\s*0 0 100%/);
+      expect(tipCss).toMatch(/box-sizing:\s*border-box/);
+      expect(tipCss).toMatch(/padding-right:\s*12px/);
+      expect(tipCss).toMatch(/white-space:\s*normal/);
+      expect(tipCss).toMatch(/overflow:\s*visible/);
+      expect(tipCss).toMatch(/text-overflow:\s*clip/);
+      expect(tipCss).toMatch(/overflow-wrap:\s*anywhere/);
+      expect(blockSrc).toMatch(
+        /:deep\(\.form-pro__field-tip\)\s*\{[\s\S]*?white-space:\s*nowrap;[\s\S]*?text-overflow:\s*ellipsis/,
+      );
     });
 
     it("compact：条件显隐回流后行划分自动重算（tip 项隐藏 → 同行其余项转为收紧）", async () => {
@@ -3693,6 +3752,7 @@ describe("FormPro 配置式表单", () => {
       await flushPromises();
       expect(wrapper.find(".form-pro--compact").exists()).toBe(false);
       expect(wrapper.findAll(".form-pro__col--tight").length).toBe(0);
+      expect(wrapper.findAll(".form-pro__col--tip-wrap").length).toBe(0);
       expect(popper()).toBeNull();
       wrapper.unmount();
     });
@@ -3708,6 +3768,7 @@ describe("FormPro 配置式表单", () => {
       // 两根类共存（border 优先级更高的间隔规则由下方源码契约守护）
       expect(wrapper.find(".form-pro--border.form-pro--compact").exists()).toBe(true);
       expect(wrapper.findAll(".form-pro__col--tight").length).toBeGreaterThan(0);
+      expect(wrapper.findAll(".form-pro__col--tip-wrap").length).toBe(1);
       wrapper.unmount();
 
       const { readFileSync } = await import("node:fs");

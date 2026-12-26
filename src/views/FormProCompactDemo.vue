@@ -73,16 +73,18 @@ const items = ref([
     },
   },
 
-  { group: true, title: "联系方式（手机号配置 tip → 整行保持默认间隔）" },
+  { group: true, title: "联系方式（手机号 / 邮箱配置多列长 tip → 自动换行）" },
   {
     prop: "phone",
     label: "手机号",
-    tip: "仅用于账号安全验证，不会对外展示",
+    // compact 多列长提示：按列宽自动换行、撑高当前行，并与右侧列保留间距
+    tip: "仅用于账号安全验证，不会对外展示。请填写常用手机号，以便接收登录验证码、账户安全通知以及密码找回等重要服务提醒。",
     itemRender: { name: "ElInput", props: { placeholder: "请输入手机号" } },
   },
   {
     prop: "email",
     label: "邮箱",
+    tip: "用于接收账户通知、登录提醒和服务变更消息，请填写常用邮箱地址。",
     itemRender: { name: "ElInput", props: { placeholder: "请输入邮箱" } },
   },
   {
@@ -184,6 +186,7 @@ const onDialogSubmit = async () => {
       :items="items"
       :columns="3"
       :compact="compact"
+      always-show-tip
       :error-tip-duration="errorTipDuration"
       :label-position="labelPosition"
       :rules="rules"
@@ -203,6 +206,7 @@ const onDialogSubmit = async () => {
         :items="items"
         :columns="3"
         compact
+        always-show-tip
         :error-tip-duration="errorTipDuration"
         :label-position="labelPosition"
         :rules="rules"
