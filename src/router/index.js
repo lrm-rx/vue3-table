@@ -26,6 +26,18 @@ const routes = [
         meta: { title: "表格组件演示", icon: "Grid" },
       },
       {
+        path: "table-filter-link",
+        name: "TableFilterLink",
+        component: () => import("@/views/TableFilterLinkDemo.vue"),
+        meta: { title: "表单-表头过滤联动", icon: "Grid" },
+      },
+      {
+        path: "table-filter-link-full",
+        name: "TableFilterLinkFull",
+        component: () => import("@/views/TableFilterLinkFullDemo.vue"),
+        meta: { title: "表单-表头过滤全场景", icon: "Grid" },
+      },
+      {
         path: "table-fixed",
         name: "TableFixed",
         component: () => import("@/views/TableFixedColumnDemo.vue"),

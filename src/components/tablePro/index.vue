@@ -65,6 +65,15 @@ import {
   clearFilterSnapshot,
   getColumnDefaultData,
 } from "./utils/filterState.js";
+// 规范过滤模型 + 过滤条件持久化（v-model:filters / filterStorage）
+import {
+  collectFilterState,
+  collectFilterFieldTypes,
+  cloneFilterState,
+  normalizeFilterState,
+  isSameFilterState,
+} from "./utils/filterModel.js";
+import { createFilterStorageAdapter } from "./utils/filterStorage.js";
 // 过滤 popover 二次定位 + 滚动跟随
 import { useFilterPanelPosition } from "./composables/useFilterPanelPosition.js";
 
@@ -247,6 +256,26 @@ const props = defineProps({
   // ========== 默认参数（初始化时应用并同步到表格 UI）==========
   // 形如：{ pageNum, pageSize, sortField, sortOrder, filters: { [field]: ... } }
   initParam: { type: Object, default: () => ({}) },
+  // ========== 规范过滤状态（v-model:filters）==========
+  // 形如：{ role: ['admin'], name: '张三', age: [18, 60] }
+  // 值为规范值（FilterInput → string；FilterCheckbox → 数组；日期/数字区间 → [start, end]）；
+  // 只包含已生效字段，未出现 / 空值的字段视为不生效。
+  // 表头过滤变化会 emit('update:filters', 完整状态)；外部更新该 prop 会同步表头过滤并触发查询。
+  filters: { type: Object, default: null },
+  // ========== 过滤条件持久化（浏览器缓存 / IndexedDB / 数据库接口）==========
+  // false / null（默认）关闭；true 等价于 { mode: 'localStorage' }。
+  // 形如：
+  // {
+  //   mode: 'localStorage' | 'indexedDB' | 'api' | 'custom',
+  //   key: 'user-list-filters',       // 默认回退 tableId（都没有时 'default'）
+  //   version: 1, ttl: 0, debounce: 300, loadTimeout: 1500,
+  //   indexedDB: { dbName, storeName, keyPath, version },
+  //   api: { loadUrl, saveUrl, loadMethod, saveMethod, params, requestOptions, normalize, serialize, request },
+  //   load: ({ key, version }) => Promise<filters | snapshot | null>,
+  //   save: ({ key, version, filters, updatedAt }) => Promise<void>,
+  // }
+  // 加载发生在首次数据请求之前；有缓存时按缓存过滤条件发起首次请求。
+  filterStorage: { type: [Boolean, Object], default: null },
 
   // ========== 列公共配置（减少 columns 中重复配置）==========
   // 对所有数据列自动合并，列自身配置优先级更高。内置默认 { minWidth:120 }
@@ -458,10 +487,15 @@ provide("tableProEditContext", {
 const editLocalState = reactive({});
 let _rowAutoIdSeq = 0;
 const ROW_ID_KEY = Symbol("__tblRowId");
+const resolveStableRowId = (row) => {
+  if (row.id != null) return `id:${row.id}`
+  if (row[ROW_ID_KEY] != null) return `auto:${row[ROW_ID_KEY]}`
+  return null
+}
 const resolveEditStateKey = (row, field) => {
   if (!row) return `__no_row__:${String(field)}`
   // 优先用稳定 ID，无则自动分配
-  const stableId = row.id != null ? `id:${row.id}` : (row[ROW_ID_KEY] != null ? `auto:${row[ROW_ID_KEY]}` : null)
+  const stableId = resolveStableRowId(row)
   const prefix = stableId != null
     ? stableId
     : `auto:${(row[ROW_ID_KEY] = ++_rowAutoIdSeq)}`
@@ -562,16 +596,18 @@ const clearEditSessions = () => {
 // 语义与 vxe 内置编辑器一致（hasCellRules 负责匹配 trigger，无 trigger 的规则均触发）。
 // 取 vxe-table 内部实例（grid 未代理 hasCellRules/validCellRules/showValidTooltip 等校验内部方法）
 const getVxTable = () => gridRef.value?.getRefMaps?.().refTable?.value || null;
+const canTriggerCellRuleValidate = ($table, type, row, column) => {
+  if (!$table) return false;
+  if (!props.editRules) return false;
+  if (!row) return false;
+  if (!column || !column.field) return false;
+  if (typeof $table.hasCellRules !== "function") return false;
+  if (typeof $table.validCellRules !== "function") return false;
+  return $table.hasCellRules(type, row, column);
+};
 const triggerCellRuleValidate = (type, row, column, value) => {
   const $table = getVxTable();
-  if (!$table || !props.editRules || !row || !column || !column.field) return;
-  if (
-    typeof $table.hasCellRules !== "function" ||
-    typeof $table.validCellRules !== "function"
-  )
-    return;
-  // 该字段无匹配此 trigger 的规则时直接跳过（避免无谓校验开销）
-  if (!$table.hasCellRules(type, row, column)) return;
+  if (!canTriggerCellRuleValidate($table, type, row, column)) return;
   $table
     .validCellRules(type, row, column, value)
     .then(() => {
@@ -1312,6 +1348,232 @@ const getFilterSortState = () => {
   return { filters, sorts };
 };
 
+// ========== 规范过滤模型（v-model:filters）+ 程序化设置 + 持久化 ==========
+// 规范模型：{ [field]: value }，只含已生效字段；与 vxe 列 filters[].data 的互转见 filterModel.js
+const filterFieldTypes = computed(() => collectFilterFieldTypes(mergedColumns.value));
+const getFilterState = () => collectFilterState(getFilterSortState().filters);
+const filterStorageAdapter = createFilterStorageAdapter(props.filterStorage, props.tableId);
+const filterBootstrapPending = ref(!!filterStorageAdapter || props.filters != null);
+let filterModelReady = false;
+let filterModelDisposed = false;
+let lastFilterModelState = null;
+let pendingFilterModelProp = null;
+
+// 将规范过滤状态写入 vxe 列（仅写每列首个 filter 项；其余附加项置为未激活）。
+// state 中未出现的字段按空过滤处理（replace 语义）。
+const writeFilterStateToColumns = (state) => {
+  const $table = gridRef.value;
+  if (!$table || typeof $table.getColumns !== "function") return false;
+  const next = state || {};
+  $table.getColumns().forEach((col) => {
+    const fName = col.filterRender && col.filterRender.name;
+    if (!col.field || !fName || !FILTER_DEFAULTS[fName]) return;
+    const opts = col.filters || [];
+    if (!opts.length) return;
+    const rawValue = Object.prototype.hasOwnProperty.call(next, col.field)
+      ? next[col.field]
+      : null;
+    const data = buildFilterDataFromDefault(fName, rawValue == null ? null : rawValue);
+    if (!data) return;
+    opts[0].data = data;
+    opts[0].checked = isFilterActive(fName, data);
+    for (let i = 1; i < opts.length; i += 1) opts[i].checked = false;
+  });
+  return true;
+};
+
+// 同步规范过滤模型给外部（v-model:filters 更新）；状态未变时不重复 emit
+const emitFilterModel = (state) => {
+  const next = cloneFilterState(state);
+  if (lastFilterModelState && isSameFilterState(next, lastFilterModelState)) return false;
+  lastFilterModelState = next;
+  emit("update:filters", cloneFilterState(next));
+  return true;
+};
+
+// 首次挂载时把当前（默认）状态同步给 model 监听方，避免与父级已有同值状态重复 emit
+const seedInitialFilterModel = (state) => {
+  if (props.filters != null) {
+    const normalizedProp = normalizeFilterState(props.filters, filterFieldTypes.value);
+    if (isSameFilterState(state, normalizedProp)) {
+      lastFilterModelState = cloneFilterState(state);
+      return;
+    }
+  }
+  emitFilterModel(state);
+};
+
+// ========== 过滤条件持久化（防抖队列保存，失败抛 filter-storage-error） ==========
+const reportFilterStorageError = (action, error) => {
+  const key = filterStorageAdapter ? filterStorageAdapter.config.key : "";
+  emit("filter-storage-error", { action, error, key });
+};
+
+let filterPersistTimer = null;
+let filterPersistPending = null;
+let filterPersistBusy = false;
+
+const persistFilterState = async () => {
+  if (!filterStorageAdapter || filterPersistBusy) return;
+  filterPersistBusy = true;
+  try {
+    while (filterPersistPending) {
+      const next = filterPersistPending;
+      filterPersistPending = null;
+      try {
+        await filterStorageAdapter.save(next);
+      } catch (error) {
+        reportFilterStorageError("save", error);
+      }
+    }
+  } finally {
+    filterPersistBusy = false;
+  }
+};
+
+const flushFilterStatePersist = () => {
+  if (filterPersistTimer) {
+    clearTimeout(filterPersistTimer);
+    filterPersistTimer = null;
+  }
+  if (!filterPersistPending) return;
+  persistFilterState();
+};
+
+const scheduleFilterStatePersist = (state) => {
+  if (!filterStorageAdapter) return;
+  filterPersistPending = cloneFilterState(state);
+  if (filterPersistTimer) clearTimeout(filterPersistTimer);
+  const delay = filterStorageAdapter.config.debounce;
+  if (delay <= 0) {
+    flushFilterStatePersist();
+    return;
+  }
+  filterPersistTimer = setTimeout(flushFilterStatePersist, delay);
+};
+
+// 表头确认 / 重置 / 工具栏重置后：同步 v-model:filters 并安排保存
+const syncFilterModelFromPayload = (payload) => {
+  const state = collectFilterState(payload ? payload.filters : null);
+  emitFilterModel(state);
+  scheduleFilterStatePersist(state);
+};
+
+// 程序化应用规范过滤状态（v-model 变更 / setFilterState）：写回表头 → 查询 → 通知 → 保存
+const applyCanonicalFilterState = (state, options = {}) => {
+  const target = cloneFilterState(state);
+  if (!options.force && isSameFilterState(getFilterState(), target)) return false;
+  // 程序化改过滤条件前关闭已打开的过滤面板并丢弃未确认草稿，避免关闭时回滚旧状态
+  Object.keys(pendingFilterSnapshots).forEach((key) => delete pendingFilterSnapshots[key]);
+  const $table = gridRef.value;
+  if ($table && typeof $table.closeFilter === "function") $table.closeFilter();
+  if (!writeFilterStateToColumns(target)) return false;
+  const payload = getFilterSortState();
+  applyFilterStateAndSearch(payload);
+  nextTick(() => syncFilterHeaderClass());
+  emitFilterModel(target);
+  scheduleFilterStatePersist(target);
+  return true;
+};
+
+const setFilterState = (state, options = {}) => {
+  const normalized = normalizeFilterState(state, filterFieldTypes.value);
+  return applyCanonicalFilterState(normalized, options);
+};
+
+// 外部 v-model:filters 变化 → 替换表头过滤并触发查询（与内部状态相同则跳过）
+const handleFilterModelPropChange = (next) => {
+  // null / undefined 视作清空（仅在已初始化后的 prop 变化中生效；初始 null 表示未受控）
+  const normalized = normalizeFilterState(next == null ? {} : next, filterFieldTypes.value);
+  if (!filterModelReady) {
+    // 首次异步缓存加载期间用户先改变 filters：记录下来，加载完成后以最新 prop 为准
+    pendingFilterModelProp = normalized;
+    return;
+  }
+  // 由父级驱动的变化：先把 last 对齐，避免把规范化结果再回写父级（防止改写父级多余字段）
+  lastFilterModelState = cloneFilterState(normalized);
+  if (isSameFilterState(getFilterState(), normalized)) return;
+  applyCanonicalFilterState(normalized);
+};
+
+watch(() => props.filters, handleFilterModelPropChange, { deep: true });
+
+// 挂载前加载缓存：卡在首次数据请求之前（有缓存则首屏请求直接携带缓存过滤条件）
+const loadInitialFilterState = async () => {
+  if (!filterStorageAdapter) return null;
+  try {
+    const loaded = await filterStorageAdapter.load();
+    if (filterModelDisposed) return null;
+    return loaded;
+  } catch (error) {
+    reportFilterStorageError("load", error);
+    return null;
+  }
+};
+
+// vxe-grid 在挂载后的第 2 个 nextTick 才完成内部列初始化；等列就绪后再读取默认过滤状态
+const waitForFilterColumns = async () => {
+  for (let i = 0; i < 6; i += 1) {
+    await nextTick();
+    const cols = gridRef.value?.getColumns?.();
+    if (Array.isArray(cols) && cols.length > 0) return true;
+  }
+  return false;
+};
+
+const seedFilterModelWhenReady = async () => {
+  await waitForFilterColumns();
+  if (filterModelDisposed) return;
+  seedInitialFilterModel(getFilterState());
+  if (pendingFilterModelProp !== null) {
+    const pending = pendingFilterModelProp;
+    pendingFilterModelProp = null;
+    handleFilterModelPropChange(pending);
+  }
+};
+
+const resolveInitialFilterState = async () => {
+  const types = filterFieldTypes.value;
+  const hasPropState = props.filters != null && Object.keys(props.filters).length > 0;
+  let state = getFilterState();
+  if (hasPropState) state = normalizeFilterState(props.filters, types);
+  const saved = await loadInitialFilterState();
+  if (saved !== null && saved !== undefined) {
+    return normalizeFilterState(saved, types);
+  }
+  return state;
+};
+
+const bootstrapFilterStateModel = async () => {
+  // 等待 vxe-grid 完成内部列初始化（首屏默认过滤值此时才可被收集）
+  await waitForFilterColumns();
+  let state = await resolveInitialFilterState();
+  if (filterModelDisposed) return;
+  // 等待缓存期间父级可能已修改 filters：用户最新操作优先于旧缓存
+  if (pendingFilterModelProp !== null) {
+    state = pendingFilterModelProp;
+    pendingFilterModelProp = null;
+  }
+  writeFilterStateToColumns(state);
+  const payload = getFilterSortState();
+  // 先只同步查询参数，不在这里发起请求（由下方统一发起首次请求）
+  applyFilterStateAndSearch(payload, { search: false });
+  nextTick(() => syncFilterHeaderClass());
+  filterModelReady = true;
+  seedInitialFilterModel(state);
+  if (props.localFilterSort) bumpLocalFilterSort({ immediate: true });
+  if (isRemoteMode.value && props.requestAuto) {
+    tableHook.updatedTotalParam();
+    tableHook.getTableList();
+  }
+  filterBootstrapPending.value = false;
+};
+
+onBeforeUnmount(() => {
+  filterModelDisposed = true;
+  flushFilterStatePersist();
+});
+
 // ========== 本地过滤 + 排序（由 localFilterSort 布尔开关控制，与 requestApi 无关）==========
 // localFilterSort=true（开启）时后端不参与：列过滤（filterType）与列排序的确认动作
 // 不产生请求，由组件对当前数据（静态模式为 props.data，远程模式为当前页接口数据）
@@ -1754,7 +2016,7 @@ const applyInitVxeUIState = (sortFields, sortOrders) => {
     }
     // 4d) 本地过滤排序开关开启：默认过滤/排序已同步到 vxe UI 状态，触发本地重算
     // （开关关闭时数据由后端过滤排序，无需处理）
-    if (props.localFilterSort) {
+    if (props.localFilterSort && !filterBootstrapPending.value) {
       bumpLocalFilterSort({ immediate: true });
       // vxe 可能在自身的 nextTick 中才完成 filter checked 状态的最终应用，
       // 此处 nextTick 收集到的可能仍是 checked=false 的中间态。
@@ -1794,6 +2056,11 @@ onMounted(() => {
   applyInitParam();
   // 包装 $table.showValidTooltip：统一接管「编辑态即时校验 + 提交兜底」两条浮层路径的左缘对齐
   patchShowValidTooltip();
+  // 新的过滤模型 / 持久化启用：等缓存加载完成后再发起首次请求（有缓存则首屏即带缓存条件）
+  if (filterBootstrapPending.value) {
+    bootstrapFilterStateModel();
+    return;
+  }
   // 本地过滤排序开关开启：挂载完成后收集一次过滤/排序状态（覆盖 initParam 默认值与
   // sortConfig.defaultSort 等 vxe 挂载期应用的状态）；挂载阶段同步应用，不闪 loading
   if (props.localFilterSort) bumpLocalFilterSort({ immediate: true });
@@ -1803,6 +2070,10 @@ onMounted(() => {
     tableHook.updatedTotalParam();
     tableHook.getTableList();
   }
+  filterModelReady = true;
+  // 把默认过滤状态同步给 v-model:filters 监听方（等待 vxe 列初始化完成后再读取；
+  // 与父级已有状态相同则跳过）
+  seedFilterModelWhenReady();
   // 注：变更跟踪的基线初始化由 watch(renderData, { immediate: true }) 的首次回调
   // 覆盖（其 nextTick 在挂载完成后执行、gridRef 已就绪），此处无需重复
 });
@@ -1968,15 +2239,16 @@ const syncParamsToSearchParam = (params, paramKeys, lastKeys) => {
 
 // 列过滤联动：localFilterSort=true 本地过滤；否则后端参与走 requestApi 远程检索
 // （未传 requestApi 时仅抛 filter-confirm 事件由外部自行处理）
-const applyFilterStateAndSearch = (filterSortPayload) => {
+const applyFilterStateAndSearch = (filterSortPayload, options = {}) => {
   // 始终先记录最新过滤 key（切换开关/数据源后参数状态仍能保持正确）
   const { params: filterParams, paramKeys } = filterStateToParams(
     filterSortPayload?.filters || [],
   );
+  const shouldSearch = options.search !== false;
 
   if (props.localFilterSort) {
     // 本地模式：后端不参与，bump 触发 localProcessedData 重新收集过滤状态并本地过滤
-    bumpLocalFilterSort();
+    if (shouldSearch) bumpLocalFilterSort();
     return;
   }
 
@@ -1987,7 +2259,7 @@ const applyFilterStateAndSearch = (filterSortPayload) => {
   syncParamsToSearchParam(filterParams, paramKeys, lastFilterParamKeys);
 
   // 4) useTable.search：pageNum 重置为 1 → 更新 totalParam → getTableList
-  tableHook.search();
+  if (shouldSearch) tableHook.search();
 };
 
 // 获取当前表头过滤的扁平参数对象 { params, paramKeys }（不含排序），供外部读取
@@ -2055,9 +2327,18 @@ const resetColumnFiltersData = (col) => {
   });
 };
 
+// 解析面板上下文里的列对象；对外也支持文档约定的 { field } 形式
+const resolveFilterResetColumn = (params) => {
+  if (!params) return null;
+  if (params.column) return params.column;
+  if (!params.field) return null;
+  const cols = gridRef.value?.getColumns?.() || [];
+  return cols.find((col) => col && col.field === params.field) || null;
+};
+
 // 重置指定列的过滤条件：恢复到 initParam.filters 中的默认值（而非清空），无则回退 FILTER_DEFAULTS
 const resetColumnFilter = (params) => {
-  const col = params && params.column;
+  const col = resolveFilterResetColumn(params);
   if (!col) return;
   resetColumnFiltersData(col);
 };
@@ -2169,6 +2450,8 @@ const fetchFilterOptions = async (field, query = null) => {
 const applyFilterAndSyncHeader = (payload) => {
   applyFilterStateAndSearch(payload);
   nextTick(() => syncFilterHeaderClass());
+  // 同步规范过滤模型（v-model:filters）并按配置持久化
+  syncFilterModelFromPayload(payload);
 };
 
 // 向过滤渲染器面板提供上下文（provide/inject 跨 vxe 的 Teleport 仍按组件树生效）
@@ -2262,8 +2545,16 @@ const onRadioChange = (e) => {
   emit("radio-change", e);
 };
 
-// 内置「重置过滤」工具按钮：清空所有列过滤条件并触发重置事件
-const onResetAllFilter = () => {
+// 对外单列重置：重置并应用（面板内部使用纯重置 resetColumnFilter，由 emitReset 统一应用一次）
+const resetColumnFilterAndApply = (params) => {
+  const col = resolveFilterResetColumn(params);
+  if (!col) return;
+  resetColumnFilter(params);
+  applyFilterAndSyncHeader(getFilterSortState());
+};
+
+// 重置所有列过滤并应用：同步规范模型 / 查询参数 / 持久化（对外 resetAllFilter 与工具栏共用）
+const resetAllFilterAndApply = () => {
   resetAllFilter();
   // 清除所有待恢复的快照（工具栏重置优先于面板草稿）
   Object.keys(pendingFilterSnapshots).forEach((k) => {
@@ -2271,6 +2562,12 @@ const onResetAllFilter = () => {
   });
   const payload = getFilterSortState();
   applyFilterAndSyncHeader(payload);
+  return payload;
+};
+
+// 内置「重置过滤」工具按钮：清空所有列过滤条件并触发重置事件
+const onResetAllFilter = () => {
+  const payload = resetAllFilterAndApply();
   emit("filter-reset-all", payload);
   emit("reset-filter", payload);
 };
@@ -3036,15 +3333,17 @@ const trimCellValues = (rows) => {
 //   replaceCellValues(rows, ['a', 'b'], 0)          // a、b 的 '' → 0
 //   replaceCellValues(rows, { a: 0, b: 0, c: 'null', d: 'null' }) // 分组不同值
 // 不修改原数组与行对象；未命中的行保留原引用，命中的行浅拷贝后再替换，减少对象分配。
+const buildReplaceCellValueMap = (fields, value) => {
+  if (isPlainObject(fields)) return new Map(Object.entries(fields));
+  const keys = Array.isArray(fields) ? fields : [fields];
+  const pairs = keys
+    .filter((key) => typeof key === "string" && key)
+    .map((key) => [key, value]);
+  return new Map(pairs);
+};
 const replaceCellValues = (rows, fields, value = null) => {
   if (!Array.isArray(rows)) return [];
-  const map = isPlainObject(fields)
-    ? new Map(Object.entries(fields))
-    : new Map(
-        (Array.isArray(fields) ? fields : [fields])
-          .filter((key) => typeof key === "string" && key)
-          .map((key) => [key, value]),
-      );
+  const map = buildReplaceCellValueMap(fields, value);
   if (map.size === 0) return rows.slice();
   return rows.map((row) => {
     if (!isPlainObject(row)) return row;
@@ -3118,14 +3417,29 @@ defineExpose({
     return r;
   },
   clearFilter: () => {
-    const r = gridRef.value?.clearFilter?.();
-    if (props.localFilterSort) bumpLocalFilterSort();
-    return r;
+    const $table = gridRef.value;
+    if (!$table || typeof $table.clearFilter !== "function") return undefined;
+    const result = $table.clearFilter();
+    // clearFilter 完成后同步规范模型 / 查询参数并重新查询（本地模式 bump 本地重算）
+    const syncAfterClear = () => {
+      if (filterModelDisposed) return;
+      applyFilterAndSyncHeader(getFilterSortState());
+    };
+    if (result && typeof result.then === "function") {
+      result.then(syncAfterClear, () => {});
+    } else {
+      syncAfterClear();
+    }
+    return result;
   },
   exportData: (opts) => gridRef.value?.exportData?.(opts),
-  resetAllFilter,
-  resetColumnFilter,
+  resetAllFilter: resetAllFilterAndApply,
+  resetColumnFilter: resetColumnFilterAndApply,
   getFilterSortState,
+  // ========== 规范过滤模型（v-model:filters / 程序化设置）==========
+  getFilterState,
+  setFilterState,
+  applyFilterState: setFilterState,
   // ========== 表头过滤参数（对外可读）==========
   getFilterParams,
   lastFilterParamKeys,

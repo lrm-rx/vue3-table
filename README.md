@@ -519,8 +519,85 @@ const onConfirm = ({ row, field, value }) => { /* 确定按钮：value 为已保
 
 ### 过滤相关方法/事件
 
-- 暴露方法：`getFilterParams()`、`getFilterSortState()`、`resetAllFilter()`、`resetColumnFilter({ field })`
-- 事件：`@filter-confirm`、`@filter-reset`、`@filter-reset-all`、`@reset-filter`
+- 暴露方法：`getFilterParams()`、`getFilterSortState()`、`getFilterState()`、`setFilterState(filters, { force? })`（`applyFilterState` 同义）、`resetAllFilter()`（重置全部并同步规范模型 / 查询 / 持久化）、`clearFilter()`（清空并同步规范模型 / 查询 / 持久化）、`resetColumnFilter({ field })`
+- 事件：`@filter-confirm`、`@filter-reset`、`@filter-reset-all`、`@reset-filter`、`@update:filters`、`@filter-storage-error`
+
+### 规范过滤模型（v-model:filters / 表单联动）
+
+在原有 `initParam.filters` 默认过滤 / 表头过滤之上，新增与 vxe 内部 `filters[].data` 解耦的「规范过滤模型」，用于**表单 ↔ 表头过滤双向联动**，也可让图表统计复用同一份过滤状态：
+
+```js
+// 形如：{ [field]: value }，只包含当前已生效的字段
+{
+  name: "张",                         // FilterInput → string（trim）
+  role: ["admin", "editor"],         // FilterCheckbox → array
+  age: [18, 60],                     // FilterNumberRange → [min, max]
+  createTime: ["2024-01-01", null],  // FilterDateRange → [start, end]，null 表示该端为空
+}
+```
+
+```vue
+<TablePro
+  ref="tableRef"
+  v-model:filters="filters"
+  :columns="columns"
+  :init-param="{ filters: defaultFilters }"
+/>
+```
+
+```js
+// 表单 → 表头：按中文标题映射（表单 label 与列 title 相同，字段名可以不同）
+const applyFormToTable = () => {
+  filters.value = {
+    name: form.keyword?.trim() || undefined, // 空值 / 未出现的字段视为不生效
+    role: form.roleList || [],
+    age: [form.ageMin ?? null, form.ageMax ?? null],
+  };
+};
+// 表头 → 表单：v-model 或 @update:filters 均可
+watch(filters, (next) => {
+  form.keyword = next.name ?? "";
+  form.roleList = next.role ?? [];
+  form.ageMin = next.age?.[0] ?? null;
+  form.ageMax = next.age?.[1] ?? null;
+}, { deep: true });
+```
+
+- 表头确认 / 重置 / 工具栏重置后：`emit('update:filters', 最新完整状态)`（仅生效字段，数组已拷贝）；原有 `filter-confirm` / `filter-reset` / `filter-reset-all` / `reset-filter` 事件与 payload 保持不变。
+- 父级修改 `filters`（v-model / prop 深度变化，含数组 `push`、字段新增 / 删除）会写回表头过滤 `data / checked`，同步 `searchParam`，并触发远程重新请求或 `localFilterSort` 本地重算；状态相同不会重复请求。
+- `getFilterState()` 读取当前规范状态；`setFilterState(state, { force?: boolean })`（`applyFilterState` 同义）程序化设置并立即查询；`force: true` 时相同状态也会重新查询。状态为**完整替换**：未出现的字段按不生效（清空）处理；非过滤列字段 / 空值会被忽略。
+- 初始优先级：**有效 `filterStorage` 缓存 > 非空 `filters` prop > `initParam.filters` 默认值**。`filters` 为 `{}` 时仍使用 `initParam.filters` 默认值，并把默认状态通过 `update:filters` 同步给父级；`filters` 非空时视为完整初始状态。
+- 中文标题映射由父页面维护（TablePro 不依赖 FormPro）：用 `columns[].title` 与 `formItems[].label` 建立 `title → 表单字段` 映射，再把表单值转换为上述规范值即可。重复标题 / 空标题 / 自定义表头（`headerRender` / `slots.header`）建议显式指定映射。
+
+### 过滤条件持久化（filterStorage）
+
+`filterStorage` 让 TablePro 在首次数据请求前恢复上次的过滤条件，并在过滤条件变化后自动保存：
+
+```vue
+<TablePro
+  v-model:filters="filters"
+  :filter-storage="{
+    mode: 'localStorage',       // localStorage | indexedDB | api | custom
+    key: 'user-list-filters',   // 默认回退 tableId（都没有时 'default'）；建议按页面 + 用户区分
+    version: 1,                 // 结构版本；不一致的缓存会被忽略
+    ttl: 0,                     // 过期毫秒，0 表示永久
+    debounce: 300,              // 保存防抖毫秒
+    loadTimeout: 1500,          // 异步恢复超时毫秒，超时回退默认过滤
+  }"
+/>
+```
+
+- `false` / `null`（默认）关闭；`true` 等价 `{ mode: 'localStorage' }`。与原有列设置 `customStorage` 完全独立，互不影响。
+- 存储快照：`{ version, filters, updatedAt }`。加载时 version 不一致、超过 ttl、数据损坏或不存在 → 视为无缓存，回退初始默认值；**空对象 `{}` 是有效缓存**（保留用户“清空过滤”的结果，不会回退默认值）。
+- 恢复发生在**首次数据请求之前**：localStorage 同步读取；indexedDB / api 异步等待（`loadTimeout` 超时或失败回退默认值）。有缓存时首屏第一次请求就带缓存过滤条件，不会先发一次无过滤请求；等待异步缓存期间不发起首屏请求。
+- 保存时机：表头确认 / 重置、工具栏重置、`setFilterState`、v-model 变更应用过滤后；按 `debounce` 合并保存（只保留最后一次），未确认的表头草稿不保存；组件卸载 / 切换页面时 flush 最后一次修改。
+- 保存 / 加载失败 → 发 `filter-storage-error` 事件 `{ action: 'load' | 'save', error, key }`，不影响正常查询。
+- `filterStorage` / `tableId` 的配置在组件初始化时解析；运行期需要切换 mode / key 请重新挂载组件（综合示例使用 `:key="storageMode"`）。异步缓存加载期间若父级先修改了 `filters`，以最新的 `filters` 为准，不会被迟到的旧缓存覆盖。
+- 内置来源：
+  - **localStorage**：key 前缀 `table-pro:filters:` + key。
+  - **indexedDB**：可配 `indexedDB: { dbName, storeName, keyPath, version }`；默认 `table-pro-filters` / `filter-state` / `id` / `1`。
+  - **api（数据库经接口）**：`api: { loadUrl, saveUrl, loadMethod, saveMethod, params, requestOptions, normalize, serialize, request }`。读取默认 `GET loadUrl`，参数 `{ key, id: key, version, ...params }`，响应支持 `{ version, filters, updatedAt }` 快照或 `{ data: { filters } }` 包络；保存默认 `POST saveUrl`，请求体 `{ key, version, filters, updatedAt, ...params }`；`normalize(res, { key })` 可返回快照或直接过滤状态，`serialize({ key, version, filters, updatedAt })` 可自定义请求体；`request` 可传 axios 实例 / 请求适配器（默认项目 `@/utils/request`）。
+  - **custom**：`{ mode: 'custom', load: async ({ key, version }) => filters | snapshot | null, save: async ({ key, version, filters, updatedAt }) => void }`。
 
 ### 静态模式本地过滤（requestApi 未传时）
 
@@ -1088,6 +1165,8 @@ const onSave = async () => {
 | `filterDataCallback` | Function | `null` | 过滤选项数据回调 |
 | `filterOptionKeys` | Object | `{ label: 'label', value: 'value' }` | 过滤选项 label/value 键名 |
 | `initParam` | Object | `{}` | 默认参数（pageNum / pageSize / sortField / sortOrder / filters） |
+| `filters` | Object | `null` | 规范过滤模型（`v-model:filters`）；按 field 索引，只含已生效字段，值类型见「规范过滤模型」 |
+| `filterStorage` | Boolean \| Object | `null` | 过滤条件持久化：`false` 关闭；`true` = localStorage；对象可配 `mode: localStorage / indexedDB / api / custom`、`key / version / ttl / debounce / loadTimeout`、`indexedDB`、`api`、`load / save` |
 | `showToolbar` / `showRefresh` / `showColumnSetting` / `showExport` / `showSearch` / `showDensity` / `showResetFilter` | Boolean | `true` | 工具栏开关 |
 | `customStorage` | Boolean | `false` | 列状态记忆 |
 | `customSaveMethod` | Function | `null` | 列设置落库方法，参数 `{ $table, id, type, storeData }`；内置防抖与关闭 / 卸载 flush |
@@ -1119,6 +1198,8 @@ const onSave = async () => {
 | `checkbox-change` / `checkbox-all` / `radio-change` | `{ row, ... }` | 选择变化 |
 | `cell-click` / `cell-dblclick` / `row-click` / `row-dblclick` | `{ row, column, ... }` | 单元格 / 行交互 |
 | `filter-confirm` / `filter-reset` / `filter-reset-all` / `reset-filter` | payload | 过滤确认 / 重置 |
+| `update:filters` | filters | 规范过滤模型变化（表头确认 / 重置 / `setFilterState` / 缓存恢复）；支持 `v-model:filters` |
+| `filter-storage-error` | `{ action, error, key }` | 过滤条件持久化加载 / 保存失败（`action: 'load' \| 'save'`） |
 | `cell-edit-change` | `{ row, column, field, value, cellValue }` | 单元格编辑完成 |
 | `textarea-clear` / `textarea-cancel` / `textarea-confirm` | `{ row, column, field, value }` | TextareaPopoverEdit 三按钮事件（详见上文） |
 
@@ -1131,3 +1212,7 @@ const onSave = async () => {
 ## 完整示例
 
 参见 [src/App.vue](src/App.vue)，演示了 filterType 简化、render JSX 渲染、editRender 三种形式（含 TextareaPopoverEdit 自定义编辑器）、editOptions/cellEditProps、远程模式、远程过滤选项、initParam 默认参数、cell-edit-change 事件、textarea-clear/cancel/confirm 三按钮事件等全部能力。
+
+表单搜索 ↔ 表头过滤双向联动 + 图表统计 + 过滤条件浏览器缓存（`filterStorage`）的完整示例见 [src/views/TableFilterLinkDemo.vue](src/views/TableFilterLinkDemo.vue)（路由 `/table-filter-link`）。
+
+覆盖全部场景的综合示例见 [src/views/TableFilterLinkFullDemo.vue](src/views/TableFilterLinkFullDemo.vue)（路由 `/table-filter-link-full`）：四种过滤类型、远程 `requestApi`、默认过滤值、表单 ↔ 表头 ↔ 图表双向联动、`setFilterState` 强制重查 / 重置 / 清空，以及 `localStorage` / `indexedDB` / `api`（数据库接口模拟）三种持久化方案切换与刷新恢复。

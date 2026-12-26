@@ -75,6 +75,8 @@ export const TABLE_PRO_EVENTS = [
   "sort-change", "checkbox-change", "checkbox-all", "radio-change",
   "cell-click", "cell-dblclick", "row-click", "row-dblclick",
   "filter-confirm", "filter-reset", "filter-reset-all", "reset-filter",
+  // 规范过滤模型 v-model:filters 同步 + 过滤条件持久化失败
+  "update:filters", "filter-storage-error",
   "cell-edit-change",
   // TextareaPopoverEdit 三按钮事件（携带 { row, column, field, value }）
   "textarea-clear", "textarea-cancel", "textarea-confirm",
