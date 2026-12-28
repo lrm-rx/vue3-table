@@ -11,224 +11,219 @@ $table-toolbar-gap: 12px;
   border-radius: 4px;
   overflow: hidden;
 
-  &__body {
-    flex: 1;
-    min-height: 0;
+
+  // ========== 列配置预取骨架屏 ==========
+  // 预取配置（IndexedDB / 接口）期间表格尚未挂载，用「表头 + 数据行」的骨架承接等待，
+  // 配置就绪后一次性渲染表格，避免「默认列 → 已存配置」的闪动。
+  .table-pro__custom-loading {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: 0 0 14px;
+    box-sizing: border-box;
+    height: 100%;
     overflow: hidden;
 
-    // ========== 列配置预取骨架屏 ==========
-    // 预取配置（IndexedDB / 接口）期间表格尚未挂载，用「表头 + 数据行」的骨架承接等待，
-    // 配置就绪后一次性渲染表格，避免「默认列 → 已存配置」的闪动。
-    .table-pro__custom-loading {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      padding: 0 0 14px;
-      box-sizing: border-box;
-      height: 100%;
-      overflow: hidden;
-
-      // 整块骨架统一扫光：位移只走 transform + translate3d，交由合成层处理，
-      // 速度恒定、不触发重排；行程控制在 -75% → 75%，光带首尾衔接无停顿，连续流动
-      &::after {
-        content: "";
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        left: 0;
-        width: 100%;
-        background: linear-gradient(
-          90deg,
-          rgba(255, 255, 255, 0) 30%,
-          rgba(255, 255, 255, 0.45) 50%,
-          rgba(255, 255, 255, 0) 70%
-        );
-        transform: translate3d(-75%, 0, 0);
-        animation: table-pro-skeleton-sweep 1.8s linear infinite;
-        pointer-events: none;
-        will-change: transform;
-        backface-visibility: hidden;
-      }
-    }
-
-    // 表头：通栏浅底 + 发丝下边线，贴近真实表格表头
-    .table-pro__custom-loading-header {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      flex: 0 0 44px;
-      padding: 0 18px;
-      background: var(--el-fill-color-light, #f5f7fa);
-      border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
-    }
-
-    // 数据行：通栏排布 + 发丝分隔线，比行卡片更接近表格本体
-    .table-pro__custom-loading-row {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      flex: 1 1 0;
-      min-height: 38px;
-      padding: 0 18px;
-      border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
-
-      &:last-child {
-        border-bottom: none;
-      }
-    }
-
-    .table-pro__custom-loading-cell {
-      flex: 1 1 0;
-      height: 10px;
-      border-radius: 999px;
-      background: var(--el-fill-color-dark, #ebedf0);
-
-      // 列宽错落：首列更窄（对应序号/勾选列），其余按真实列宽比例
-      &:nth-child(1) {
-        flex: 0 0 28px;
-      }
-
-      &:nth-child(2) {
-        flex-grow: 3;
-      }
-
-      &:nth-child(3) {
-        flex-grow: 2.4;
-      }
-
-      &:nth-child(4) {
-        flex-grow: 1.8;
-      }
-    }
-
-    // 表头条更短更细、颜色更深，与数据行区分层级；列宽沿用同一套比例，保证表头与数据列对齐
-    .table-pro__custom-loading-header .table-pro__custom-loading-cell {
-      height: 8px;
-      border-radius: 4px;
-      background: var(--el-fill-color-darker, #e6e8eb);
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      .table-pro__custom-loading::after {
-        animation: none;
-      }
-    }
-
-    :deep(.vxe-grid) {
+    // 整块骨架统一扫光：位移只走 transform + translate3d，交由合成层处理，
+    // 速度恒定、不触发重排；行程控制在 -75% → 75%，光带首尾衔接无停顿，连续流动
+    &::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
       width: 100%;
-      height: 100%;
+      background: linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0) 30%,
+        rgba(255, 255, 255, 0.45) 50%,
+        rgba(255, 255, 255, 0) 70%
+      );
+      transform: translate3d(-75%, 0, 0);
+      animation: table-pro-skeleton-sweep 1.8s linear infinite;
+      pointer-events: none;
+      will-change: transform;
+      backface-visibility: hidden;
+    }
+  }
+
+  // 表头：通栏浅底 + 发丝下边线，贴近真实表格表头
+  .table-pro__custom-loading-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex: 0 0 44px;
+    padding: 0 18px;
+    background: var(--el-fill-color-light, #f5f7fa);
+    border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
+  }
+
+  // 数据行：通栏排布 + 发丝分隔线，比行卡片更接近表格本体
+  .table-pro__custom-loading-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex: 1 1 0;
+    min-height: 38px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
+
+    &:last-child {
+      border-bottom: none;
+    }
+  }
+
+  .table-pro__custom-loading-cell {
+    flex: 1 1 0;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--el-fill-color-dark, #ebedf0);
+
+    // 列宽错落：首列更窄（对应序号/勾选列），其余按真实列宽比例
+    &:nth-child(1) {
+      flex: 0 0 28px;
     }
 
-    // ========== 固定列分界线：左/右固定列与滚动区域之间添加实线 border ==========
-    // vxe 默认仅用 box-shadow 做视觉分隔，在 border=true 的表格中缺少明确的分界感。
-    // 同时给固定列表头/表体 wrapper 同步加 border，保证滚动时线条连续不中断。
-    :deep(.vxe-table--fixed-left-wrapper) {
-      border-right: 1px solid var(--el-border-color-lighter, #dcdfe6);
-      box-sizing: border-box;
-    }
-    :deep(.vxe-table--fixed-right-wrapper) {
-      border-left: 1px solid var(--el-border-color-lighter, #dcdfe6);
-      box-sizing: border-box;
-    }
-    // 固定列内部 header/body wrapper 也需要 border，否则滚动时分界线会断开
-    :deep(.vxe-table--fixed-left-wrapper .vxe-table--header-wrapper),
-    :deep(.vxe-table--fixed-left-wrapper .vxe-table--body-wrapper) {
-      border-right: 1px solid var(--el-border-color-lighter, #dcdfe6);
-    }
-    :deep(.vxe-table--fixed-right-wrapper .vxe-table--header-wrapper),
-    :deep(.vxe-table--fixed-right-wrapper .vxe-table--body-wrapper) {
-      border-left: 1px solid var(--el-border-color-lighter, #dcdfe6);
+    &:nth-child(2) {
+      flex-grow: 3;
     }
 
-    // ========== 列头布局：统一 flex 布局，防止图标换行 ==========
-    // 所有列（left/center/right）均使用 flex 布局，确保过滤图标和排序图标始终在一起，
-    // 文字可被挤压省略，但图标不会被压缩或换行。
-    :deep(.vxe-header--column) {
-      // 确保表头单元格不裁剪过滤图标的激活角标（::after 伪元素延伸到按钮外）
+    &:nth-child(3) {
+      flex-grow: 2.4;
+    }
+
+    &:nth-child(4) {
+      flex-grow: 1.8;
+    }
+  }
+
+  // 表头条更短更细、颜色更深，与数据行区分层级；列宽沿用同一套比例，保证表头与数据列对齐
+  .table-pro__custom-loading-header .table-pro__custom-loading-cell {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--el-fill-color-darker, #e6e8eb);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .table-pro__custom-loading::after {
+      animation: none;
+    }
+  }
+
+  :deep(.vxe-grid) {
+    width: 100%;
+    height: 100%;
+  }
+
+  // ========== 固定列分界线：左/右固定列与滚动区域之间添加实线 border ==========
+  // vxe 默认仅用 box-shadow 做视觉分隔，在 border=true 的表格中缺少明确的分界感。
+  // 同时给固定列表头/表体 wrapper 同步加 border，保证滚动时线条连续不中断。
+  :deep(.vxe-table--fixed-left-wrapper) {
+    border-right: 1px solid var(--el-border-color-lighter, #dcdfe6);
+    box-sizing: border-box;
+  }
+  :deep(.vxe-table--fixed-right-wrapper) {
+    border-left: 1px solid var(--el-border-color-lighter, #dcdfe6);
+    box-sizing: border-box;
+  }
+  // 固定列内部 header/body wrapper 也需要 border，否则滚动时分界线会断开
+  :deep(.vxe-table--fixed-left-wrapper .vxe-table--header-wrapper),
+  :deep(.vxe-table--fixed-left-wrapper .vxe-table--body-wrapper) {
+    border-right: 1px solid var(--el-border-color-lighter, #dcdfe6);
+  }
+  :deep(.vxe-table--fixed-right-wrapper .vxe-table--header-wrapper),
+  :deep(.vxe-table--fixed-right-wrapper .vxe-table--body-wrapper) {
+    border-left: 1px solid var(--el-border-color-lighter, #dcdfe6);
+  }
+
+  // ========== 列头布局：统一 flex 布局，防止图标换行 ==========
+  // 所有列（left/center/right）均使用 flex 布局，确保过滤图标和排序图标始终在一起，
+  // 文字可被挤压省略，但图标不会被压缩或换行。
+  :deep(.vxe-header--column) {
+    // 确保表头单元格不裁剪过滤图标的激活角标（::after 伪元素延伸到按钮外）
+    overflow: visible;
+
+    .vxe-cell--wrapper.vxe-header-cell--wrapper {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      // 默认不允许换行：图标和文字必须在同一行
+      flex-wrap: nowrap;
+      // 确保 wrapper 不裁剪过滤图标角标
       overflow: visible;
 
+      // 标题文字：可被挤压省略，但保留最小宽度避免完全消失（默认单行省略号）；
+      // headerWrap 开启时由下方 .is--header-wrap 规则块覆盖为换行完整显示
+      .vxe-cell--title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 0 1 auto;
+      }
+
+      // 排序、过滤、编辑、必填图标：不可压缩，始终完整显示
+      // 必填星号也需 flex-shrink:0，否则长标题列会把星号挤压到与编辑图标堆叠重叠
+      .vxe-cell--sort,
+      .vxe-cell--filter,
+      .vxe-cell--edit-icon,
+      .vxe-cell--required-icon {
+        flex-shrink: 0;
+      }
+    }
+
+    // 按 headerAlign 差异化对齐
+    // col--left：title 占剩余空间 + 图标靠右（两端对齐）
+    &.col--left {
       .vxe-cell--wrapper.vxe-header-cell--wrapper {
-        display: flex;
-        align-items: center;
-        width: 100%;
-        // 默认不允许换行：图标和文字必须在同一行
-        flex-wrap: nowrap;
-        // 确保 wrapper 不裁剪过滤图标角标
-        overflow: visible;
-
-        // 标题文字：可被挤压省略，但保留最小宽度避免完全消失（默认单行省略号）；
-        // headerWrap 开启时由下方 .is--header-wrap 规则块覆盖为换行完整显示
         .vxe-cell--title {
-          min-width: 0;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-          flex: 0 1 auto;
+          margin-right: auto;
         }
+      }
+    }
+    // col--center：title + 图标作为整体居中
+    &.col--center {
+      .vxe-cell--wrapper.vxe-header-cell--wrapper {
+        justify-content: center;
+      }
+    }
+    // col--right：title 靠右 + 图标在左
+    &.col--right {
+      .vxe-cell--wrapper.vxe-header-cell--wrapper {
+        .vxe-cell--title {
+          margin-left: auto;
+        }
+      }
+    }
 
-        // 排序、过滤、编辑、必填图标：不可压缩，始终完整显示
-        // 必填星号也需 flex-shrink:0，否则长标题列会把星号挤压到与编辑图标堆叠重叠
-        .vxe-cell--sort,
-        .vxe-cell--filter,
-        .vxe-cell--edit-icon,
-        .vxe-cell--required-icon {
-          flex-shrink: 0;
-        }
-      }
+    .vxe-filter--btn {
+      position: relative;
+    }
 
-      // 按 headerAlign 差异化对齐
-      // col--left：title 占剩余空间 + 图标靠右（两端对齐）
-      &.col--left {
-        .vxe-cell--wrapper.vxe-header-cell--wrapper {
-          .vxe-cell--title {
-            margin-right: auto;
-          }
-        }
-      }
-      // col--center：title + 图标作为整体居中
-      &.col--center {
-        .vxe-cell--wrapper.vxe-header-cell--wrapper {
-          justify-content: center;
-        }
-      }
-      // col--right：title 靠右 + 图标在左
-      &.col--right {
-        .vxe-cell--wrapper.vxe-header-cell--wrapper {
-          .vxe-cell--title {
-            margin-left: auto;
-          }
-        }
-      }
-
+    // 过滤图标激活态（主色 + 角标提示）
+    &.is--filter-active,
+    &.col--filter.is--filter-active {
       .vxe-filter--btn {
-        position: relative;
+        color: var(--el-color-primary, #409eff) !important;
       }
-
-      // 过滤图标激活态（主色 + 角标提示）
-      &.is--filter-active,
-      &.col--filter.is--filter-active {
-        .vxe-filter--btn {
-          color: var(--el-color-primary, #409eff) !important;
-        }
-        .vxe-filter--btn::after {
-          content: "";
-          position: absolute;
-          top: -2px;
-          right: -2px;
-          width: 6px;
-          height: 6px;
-          border-radius: 50%;
-          background: var(--el-color-danger, #f56c6c);
-          display: block;
-        }
+      .vxe-filter--btn::after {
+        content: "";
+        position: absolute;
+        top: -2px;
+        right: -2px;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--el-color-danger, #f56c6c);
+        display: block;
       }
+    }
 
-      // 排序图标激活态（主色高亮 asc/desc 激活按钮）
-      &.is--sort-active {
-        .vxe-sort--asc-btn.is--active,
-        .vxe-sort--desc-btn.is--active {
-          color: var(--el-color-primary, #409eff) !important;
-        }
+    // 排序图标激活态（主色高亮 asc/desc 激活按钮）
+    &.is--sort-active {
+      .vxe-sort--asc-btn.is--active,
+      .vxe-sort--desc-btn.is--active {
+        color: var(--el-color-primary, #409eff) !important;
       }
     }
   }
@@ -364,13 +359,11 @@ $table-toolbar-gap: 12px;
   // 开启（根节点带 is--header-wrap）：取消省略三件套，标题换行完整显示；
   // 关闭（默认）：沿用上方基础规则，单行截断并显示省略号
   &.is--header-wrap {
-    .table-pro__body {
-      :deep(.vxe-header--column) {
-        .vxe-cell--wrapper.vxe-header-cell--wrapper .vxe-cell--title {
-          overflow: visible;
-          text-overflow: clip;
-          white-space: normal;
-        }
+    :deep(.vxe-header--column) {
+      .vxe-cell--wrapper.vxe-header-cell--wrapper .vxe-cell--title {
+        overflow: visible;
+        text-overflow: clip;
+        white-space: normal;
       }
     }
   }

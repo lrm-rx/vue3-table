@@ -2,6 +2,21 @@
 
 基于 **vxe-grid v4** 二次封装的高级表格组件 `TablePro`，集成远程/静态数据模式、表头过滤、列排序、单元格编辑、单/多选、工具栏、列个性化设置等常用能力，并对配置做了大量简化。
 
+> **⚠️ 重要提示：`render` 返回多个块级元素时，如何让行高自动适应？**
+>
+> **不需要开启全局“文本换行”，也不需要显示工具栏换行按钮。只要给使用 `render` 的列配置 `showOverflow: false` 即可。**
+>
+> ```js
+> {
+>   field: "detail",
+>   title: "详情",
+>   showOverflow: false, // ← 关键：这一列关闭省略，自动参与行高计算
+>   render: (params, h) => h("div", [/* 多个块级元素 */]),
+> }
+> ```
+>
+> 此时 `:toolbar-config="{ wrapToggle: false }"`（不显示换行按钮）仍然可以完整显示块级内容，整行会随内容自动撑高。完整说明与注意事项见下方 [render 块级元素行高自适应](#render-块级元素行高自适应)。
+
 ## 技术栈
 
 - Vue 3 + Vite + JSX（`@vitejs/plugin-vue-jsx`）
@@ -40,6 +55,7 @@ src/
 
 - **配置简化**：列里写 `filterType: 'FilterInput'` 即自动注入完整过滤配置；公共列配置（`showOverflow` / `minWidth`）已内置默认值
 - **JSX 渲染**：列 `render: (params, h) => VNode` 即可自定义只读单元格，无需在 template 写具名插槽
+- **render 块级内容自动行高**：`render` 列配置 `showOverflow: false` 即可自动撑高，**不依赖 `toolbarConfig.wrapToggle` 或全局 `wrapText`**；详见下方「render 块级元素行高自适应」
 - **可编辑单元格**：`editRender` 支持对象式 / 函数式 / 字符串插槽式三种配置，自动对接 Element Plus 控件
 - **远程 + 静态双模式**：传 `requestApi` 进入远程模式（内置 `useTable`），否则使用 `data` 静态模式
 - **表头过滤 4 种**：FilterInput / FilterCheckbox / FilterDateRange / FilterNumberRange，支持远程选项接口
@@ -135,7 +151,7 @@ const onRequestError = (err) => console.error(err);
 | `children` | array | 父分组列的子列（多级表头） |
 | **`filterType`** | `'FilterInput' \| 'FilterCheckbox' \| 'FilterDateRange' \| 'FilterNumberRange'` | **TablePro 扩展**：自动注入完整过滤配置 |
 | **`defParamKey`** | string | **TablePro 扩展**：自定义该列过滤参数的 key 名（默认为 `field`） |
-| **`render`** | `(params, h) => VNode` \| `string` | **TablePro 扩展**：只读单元格 JSX 渲染，或字符串引用外部具名插槽 |
+| **`render`** | `(params, h) => VNode` \| `string` | **TablePro 扩展**：只读单元格 JSX 渲染，或字符串引用外部具名插槽；**返回多个块级元素时给该列加 `showOverflow: false` 实现自动行高（见下方醒目说明）** |
 | **`headerRender`** | `(params, h) => VNode` \| `string` | **TablePro 扩展**：表头 JSX 渲染，或字符串引用外部具名插槽 |
 | **`headerPrefix` / `headerSuffix`** | `string` \| `object` | **TablePro 扩展**：表头标题前后缀图标（图标类名或 `{ icon, iconStatus, content }`），映射到 vxe 原生 `titlePrefix` / `titleSuffix` |
 | **`headerPrefixTip` / `headerSuffixTip`** | `string` \| `() => string` \| `Ref<string>` | **TablePro 扩展**：前后缀图标的悬停提示；仅配置提示时使用默认问号图标（QuestionFilled 语义）；函数 / ref 形式在悬停时取值，适合提示来自状态管理或接口 |
@@ -145,6 +161,51 @@ const onRequestError = (err) => console.error(err);
 | `filterRender` | object | vxe 原生过滤渲染器配置（一般由 `filterType` 自动注入，需自定义时手写） |
 | `filters` | array | vxe 原生过滤配置（一般由 `filterType` 自动注入） |
 | `slots` | object | vxe 原生列 slots（`default` / `header` / `edit`） |
+
+### render 块级元素行高自适应
+
+> **⚠️ 重点：只给 `render` 列加 `showOverflow: false` 就够了。**
+>
+> - **不需要**把全局 `wrapText` 设为 `true`
+> - **不需要** `toolbarConfig.wrapToggle: true`，工具栏换行按钮可以不显示
+> - **不需要**改组件代码或调用 `toggleWrapText()`
+
+`render` 返回多个块级元素（例如多个 `div`、卡片、列表项）时，如果列仍处于默认的省略模式，vxe 会把行高固定为单行高度，内容不会把整行撑开。给这一列显式关闭 `showOverflow` 即可启用 vxe 的自动行高：
+
+```js
+const columns = [
+  {
+    field: "detail",
+    title: "详情",
+    minWidth: 320,
+    showOverflow: false, // ← 关键：关闭该列省略，参与 vxe 自动行高
+    render: (params, h) =>
+      h(
+        "div",
+        { style: "display:block" },
+        params.row.items.map((item) => h("div", item.text)),
+      ),
+  },
+];
+```
+
+```vue
+<TablePro
+  :columns="columns"
+  :data="rows"
+  :toolbar-config="{ wrapToggle: false }"
+/>
+```
+
+实测（默认 `wrapText=false`、`toolbarConfig.wrapToggle=false`）：同一列分别返回 3 / 5 / 9 个块级子元素时，行高从固定的 `40px` 自动增长为约 `99px / 157px / 273px`。其他列继续保持单行省略 + tooltip。
+
+使用条件和注意事项：
+
+1. `showOverflow: false` 配在**使用 `render` 的那一列**；有多列 render 块级内容时，每列都配。
+2. 不要同时配置 `rowConfig.height` 固定行高。
+3. `render` 返回的根元素和内部块级元素不要写死 `height` / `max-height` / `overflow: hidden`，使用正常块级流布局即可。
+4. 块级内容在首次渲染后**异步追加 / 展开**时，vxe 已经计算过行高，需要重新触发计算（例如 `tableRef.value?.gridRef?.recalculate?.()`，或让数据重新下发）。
+5. `showOverflow: false` 只影响该列的裁剪和行高参与；如果希望整张表所有列都换行，才使用工具栏的全局 `wrapText`（`toolbarConfig.wrapToggle: true` + 点击按钮，或调用 `toggleWrapText()`）。
 
 ### 表头前后缀图标与提示（headerPrefix / headerSuffix）
 
@@ -491,6 +552,43 @@ const onConfirm = ({ row, field, value }) => { /* 确定按钮：value 为已保
 
 `requestFilterAPI` 接收 `{ field, filters }`，返回 Promise<选项数组>。FilterCheckbox 列打开过滤面板时自动拉取（每次打开都会重新拉取）。`filters` 为**其他** FilterCheckbox 列已确认的勾选值（级联过滤），**不含当前列自身**——选项源按「除自身外」的 facet 语义返回，确保确认过滤后重开面板仍能看到完整选项集合（已选项呈勾选状态）。
 
+#### 自定义过滤选项方法（customFilterMethods）
+
+**未传 `requestFilterAPI` 时**，可以通过 `customFilterMethods` 为 `FilterCheckbox` 面板提供复选选项数据；如果同时传了 `requestFilterAPI`，以 `requestFilterAPI` 为准，`customFilterMethods` 不生效。
+
+直接传函数（适用于所有 FilterCheckbox 列）：
+
+```vue
+<TablePro
+  :custom-filter-methods="loadCheckboxOptions"
+/>
+```
+
+```js
+const loadCheckboxOptions = async (params) => {
+  // params = { field, filters }；分页模式下还会带 keyword / pageNum / pageSize
+  return await getCheckboxOptions(params);
+};
+```
+
+也可以传方法表，按 `field` → `FilterCheckbox` / `checkbox` → `default` 的顺序取第一个可用方法：
+
+```vue
+<TablePro
+  :custom-filter-methods="{
+    role: ({ field, filters }) => getRoleOptions({ field, filters }),
+    checkbox: (params) => getDefaultCheckboxOptions(params),
+    default: (params) => getFallbackOptions(params),
+  }"
+/>
+```
+
+- 调用参数与 `requestFilterAPI` 完全一致：普通模式 `{ field, filters }`；列配置 `filterRender.props.paged: true` 时追加 `{ keyword, pageNum, pageSize }`。
+- 返回结构与 `requestFilterAPI` 一致：选项数组，或分页响应 `{ list / rows / records, total }`。
+- 返回数据仍会经过 `filterDataCallback` 与 `filterOptionKeys`（label / value 映射）。
+- 仅在 FilterCheckbox 面板打开（或分页搜索）时拉取；`localFilterSort=true` 时与 `requestFilterAPI` 一样不调用，保持静态 options / 本地提取语义。
+- 如果对象方法表只配置了某个 `field`（如 `{ role: fn }`），其他 FilterCheckbox 列不会被视为远程模式。
+
 #### 大数据量：分页触底加载 + 搜索联想（按列开启）
 
 列配置 `filterRender.props` 传入 `paged: true` 即对该列启用（仅远程模式生效；`localFilterSort=true` 时不调用接口）：
@@ -519,7 +617,7 @@ const onConfirm = ({ row, field, value }) => { /* 确定按钮：value 为已保
 
 ### 过滤相关方法/事件
 
-- 暴露方法：`getFilterParams()`、`getFilterSortState()`、`getFilterState()`、`setFilterState(filters, { force? })`（`applyFilterState` 同义）、`resetAllFilter()`（重置全部并同步规范模型 / 查询 / 持久化）、`clearFilter()`（清空并同步规范模型 / 查询 / 持久化）、`resetColumnFilter({ field })`
+- 暴露方法：`getFilterParams()`、`getFilterSortState()`、`getFilterState()`、`setFilterState(filters, { force? })`、`resetAllFilter()`（重置全部并同步规范模型 / 查询 / 持久化）、`clearFilter()`（清空并同步规范模型 / 查询 / 持久化）、`resetColumnFilter({ field })`
 - 事件：`@filter-confirm`、`@filter-reset`、`@filter-reset-all`、`@reset-filter`、`@update:filters`、`@filter-storage-error`
 
 ### 规范过滤模型（v-model:filters / 表单联动）
@@ -565,7 +663,8 @@ watch(filters, (next) => {
 
 - 表头确认 / 重置 / 工具栏重置后：`emit('update:filters', 最新完整状态)`（仅生效字段，数组已拷贝）；原有 `filter-confirm` / `filter-reset` / `filter-reset-all` / `reset-filter` 事件与 payload 保持不变。
 - 父级修改 `filters`（v-model / prop 深度变化，含数组 `push`、字段新增 / 删除）会写回表头过滤 `data / checked`，同步 `searchParam`，并触发远程重新请求或 `localFilterSort` 本地重算；状态相同不会重复请求。
-- `getFilterState()` 读取当前规范状态；`setFilterState(state, { force?: boolean })`（`applyFilterState` 同义）程序化设置并立即查询；`force: true` 时相同状态也会重新查询。状态为**完整替换**：未出现的字段按不生效（清空）处理；非过滤列字段 / 空值会被忽略。
+- `getFilterState()` 读取当前规范状态；`setFilterState(state, { force?: boolean })` 程序化设置并查询；`force: true` 时相同状态也会重新查询。状态为**完整替换**：未出现的字段按不生效（清空）处理；非过滤列字段 / 空值会被忽略。若调用时列配置预取或 vxe 列尚未就绪，状态会先在组件内部排队（只保留最后一次调用），等就绪后再统一应用并触发一次查询，父级无需自行 `nextTick` 或判断实例时机。
+- `search(params?)`：可选参数版实例查询。不传参等价原 `search()`；传对象时，普通字段合并进 `searchParam`（可承载任意业务查询参数，未传的旧字段保留），可选的 `filters` 字段按规范过滤模型写回表头并高亮，然后强制发起一次查询（例如 `search({ keyword: 'abc', filters: { name: '张' } })`）。就绪前调用会排队到内部就绪后执行一次；分页 / 排序仍通过 `pageable`、排序交互或 `initParam` 管理。
 - 初始优先级：**有效 `filterStorage` 缓存 > 非空 `filters` prop > `initParam.filters` 默认值**。`filters` 为 `{}` 时仍使用 `initParam.filters` 默认值，并把默认状态通过 `update:filters` 同步给父级；`filters` 非空时视为完整初始状态。
 - 中文标题映射由父页面维护（TablePro 不依赖 FormPro）：用 `columns[].title` 与 `formItems[].label` 建立 `title → 表单字段` 映射，再把表单值转换为上述规范值即可。重复标题 / 空标题 / 自定义表头（`headerRender` / `slots.header`）建议显式指定映射。
 
@@ -598,6 +697,16 @@ watch(filters, (next) => {
   - **indexedDB**：可配 `indexedDB: { dbName, storeName, keyPath, version }`；默认 `table-pro-filters` / `filter-state` / `id` / `1`。
   - **api（数据库经接口）**：`api: { loadUrl, saveUrl, loadMethod, saveMethod, params, requestOptions, normalize, serialize, request }`。读取默认 `GET loadUrl`，参数 `{ key, id: key, version, ...params }`，响应支持 `{ version, filters, updatedAt }` 快照或 `{ data: { filters } }` 包络；保存默认 `POST saveUrl`，请求体 `{ key, version, filters, updatedAt, ...params }`；`normalize(res, { key })` 可返回快照或直接过滤状态，`serialize({ key, version, filters, updatedAt })` 可自定义请求体；`request` 可传 axios 实例 / 请求适配器（默认项目 `@/utils/request`）。
   - **custom**：`{ mode: 'custom', load: async ({ key, version }) => filters | snapshot | null, save: async ({ key, version, filters, updatedAt }) => void }`。
+
+### 过滤 / 查询 API 易混淆点
+
+- `setFilterState(state, { force? })` 只处理**规范过滤模型**（`{ field: value }`，按表头过滤列配置识别字段）。未出现在 `state` 的过滤字段按清空处理；非过滤字段（如 `aa: 'xx'`）、非法值和空值会被丢弃，不会合并进 `searchParam`，也不支持 `search` 的 `{ filters: {...} }` 包装。
+- `search(params?)` 是通用查询入口：不传参等价原 `search()`；传对象时，`filters` 字段按规范过滤模型写回表头并高亮（`FilterInput` 显示文本、`FilterCheckbox` 勾选对应值），其余字段（如 `aa`）合并进 `searchParam` 随请求发送。不传 `filters` 时保留当前过滤条件。分页 / 排序不从 `search(params)` 解析，仍通过 `pageable`、排序交互或 `initParam` 管理。
+- 同值语义：传入过滤状态与当前状态完全一致时，`setFilterState` 默认返回 `false` 且不重复请求；显式写 `setFilterState({ role: ['admin'] }, { force: false })` 与省略 options 等价——状态有变化才应用并查询，同值时跳过。`{ force: true }` 才会同值重查。`search({ filters: ... })` 内部强制触发一次查询。
+- 无过滤配置 / 空状态：列上没有过滤配置，或归一化后过滤状态为 `{}` 且与当前一致时，普通 `setFilterState` 不会请求；需要加载普通列表数据时请用 `requestAuto=true` 或 `search()` / `search(params)`。
+- 就绪等待：列配置异步预取（`customLoadMethod`）或 vxe 列尚未初始化时，`setFilterState` 与 `search` 都会在组件内部排队（过滤状态只保留最后一次，普通查询参数合并保留），就绪后统一应用并只请求一次，父级无需自行 `nextTick` / 判断实例时机。
+- `requestAuto=false` 只关闭自动首屏请求，不阻止显式调用 `setFilterState` / `search`；仅传入初始 `filters` prop 且不调用实例方法 / 不产生后续变更时不会自动请求。
+- `applyFilterState` 这个 `setFilterState` 的同义别名已删除，只保留 `setFilterState`。
 
 ### 静态模式本地过滤（requestApi 未传时）
 
@@ -956,7 +1065,57 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 
 ## 插槽
 
+### vxe-grid 顶层 / 表格级插槽透传
+
+以下 vxe-grid 具名插槽在 TablePro 中**原样透传**（作用域 `scope` 也原样转发）；父级传入后即可直接使用 vxe-grid 对应插槽能力：
+
+| 插槽 | vxe-grid 用途 |
+| --- | --- |
+| `form` | 顶部表单区域（传入后替代 `formConfig` 渲染） |
+| `toolbar` | 顶部工具栏区域（传入后替代内置 `toolbarConfig` 工具栏） |
+| `top` / `bottom` | 表格上方 / 下方区域 |
+| `left` / `right` | 表格左侧 / 右侧区域 |
+| `asideLeft` / `aside-left` | 布局侧栏（左） |
+| `asideRight` / `aside-right` | 布局侧栏（右） |
+| `loading` | 表格加载态插槽 |
+| `tooltip` | 表格 tooltip 插槽 |
+| `rowDragIcon` / `row-drag-icon` | 行拖拽图标 |
+| `columnDragIcon` / `column-drag-icon` | 列拖拽图标 |
+| `headerTooltip` / `header-tooltip` | 表头 tooltip |
+| `footerTooltip` / `footer-tooltip` | 表尾 tooltip |
+| `empty` | 空态；传入时覆盖 TablePro 内置空态，未传入时仍渲染内置「暂无数据 / 返回第 N 页」内容 |
+| `pager` | 已由 TablePro 内置分页组件使用（开启 `pagination` 时渲染），不对外重复透传 |
+
+```vue
+<TablePro :columns="columns" :data="rows">
+  <template #top>
+    <div class="table-top-tip">顶部说明</div>
+  </template>
+
+  <template #bottom>
+    <div class="table-bottom-summary">底部汇总</div>
+  </template>
+
+  <template #empty>
+    <el-empty description="还没有数据" />
+  </template>
+</TablePro>
+```
+
+- 只有父级实际传入的插槽才会转发给 vxe-grid；未传入时不会创建同名插槽，vxe-grid 默认行为保持不变。
+- camelCase 与 kebab-case 别名（如 `rowDragIcon` / `row-drag-icon`）都支持，按父级传入的名称原样转发。
+- `empty` 是唯一带内部兜底的插槽：父级不传时仍保留 TablePro 的内置空态，包括「当前页暂无数据，未保存新增行在第 N 页」与返回按钮。
+
 ### 工具栏插槽
+
+| 插槽 | 对应 `toolbarConfig.slots` | 说明 |
+| --- | --- | --- |
+| `toolbarButtons` | `buttons` | 按钮区；scope 额外附带 `isSelected` / `selectedList` / `selectedRow` / 选中绑定值 / `clearSelection` 等选中上下文 |
+| `toolbarToolSuffix` | `toolSuffix` | 工具栏右侧自定义内容；之后仍会渲染内置「重置过滤」「文本换行」按钮 |
+| `toolbarButtonPrefix` | `buttonPrefix` | 按钮区前缀（父级传入时自动映射） |
+| `toolbarButtonSuffix` | `buttonSuffix` | 按钮区后缀（父级传入时自动映射） |
+| `toolbarTools` | `tools` | 右侧工具按钮区（父级传入时自动映射） |
+| `toolbarToolPrefix` | `toolPrefix` | 工具区前缀（父级传入时自动映射） |
 
 ```vue
 <template #toolbarButtons="{ selectedList, clearSelection }">
@@ -966,7 +1125,35 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 <template #toolbarToolSuffix>
   <!-- 工具栏右侧自定义内容 -->
 </template>
+
+<template #toolbarButtonPrefix>
+  <!-- 按钮区前缀 -->
+</template>
+
+<template #toolbarButtonSuffix>
+  <!-- 按钮区后缀 -->
+</template>
+
+<template #toolbarTools>
+  <!-- 右侧工具按钮区 -->
+</template>
+
+<template #toolbarToolPrefix>
+  <!-- 工具区前缀 -->
+</template>
 ```
+
+`toolbarButtons` / `toolbarToolSuffix` 始终存在，其余 4 个子插槽仅在父级提供时自动映射，子插槽的 `scope`（`{ buttons, tools, $grid, $gantt, $table }`，按钮/工具区按位置携带对应字段）原样转发。`toolbarConfig.slots` 中显式配置的映射优先，例如把工具区改为自定义插槽名：
+
+```vue
+<TablePro :toolbar-config="{ slots: { tools: 'myTools' } }">
+  <template #myTools>
+    <el-button>自定义工具</el-button>
+  </template>
+</TablePro>
+```
+
+`buttons` 始终由 TablePro 接管为 `toolbarButtons`，其余 `toolbarConfig.slots` 中字符串引用的父级具名插槽也会一并透传。
 
 ### 单元格 / 表头插槽（具名）
 
@@ -1041,7 +1228,7 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 | `getFilterParams()` | 当前过滤扁平参数（不含排序） |
 | `getFilterSortState()` | 当前「过滤 + 排序」组合状态 |
 | `currentPager` | 当前分页配置（computed） |
-| `getTableList()` / `search()` / `reset()` | 远程模式数据请求（useTable） |
+| `getTableList()` / `search(params?)` / `reset()` | 远程模式数据请求（useTable）；`search` 可选传入普通查询参数与 `filters`（详见「规范过滤模型」） |
 | `tableData` / `pageable` / `searchParam` | 远程模式响应式状态 |
 
 ### 运行时修改列配置（updateColumnConfig）
@@ -1162,6 +1349,7 @@ const onSave = async () => {
 | `dataCallback` | Function | `null` | 返回数据二次处理 |
 | `requestError` | Function | `null` | 请求错误监听 |
 | `requestFilterAPI` | Function | `null` | 过滤选项远程接口 |
+| `customFilterMethods` | Function \| Object | `null` | 未传 `requestFilterAPI` 时的 FilterCheckbox 选项数据源：函数 `(params) => options \| Promise<options>`，或 `{ [field], FilterCheckbox, checkbox, default }` 方法表（按此优先级匹配）；参数 / 返回结构 / 分页与回调映射同 `requestFilterAPI` |
 | `filterDataCallback` | Function | `null` | 过滤选项数据回调 |
 | `filterOptionKeys` | Object | `{ label: 'label', value: 'value' }` | 过滤选项 label/value 键名 |
 | `initParam` | Object | `{}` | 默认参数（pageNum / pageSize / sortField / sortOrder / filters） |
@@ -1176,7 +1364,7 @@ const onSave = async () => {
 | `customStoreMode` | String | `'localStorage'` | 存储来源：`localStorage` / `indexedDB`（组件内置读写 + 预取）/ `api`（内置接口读写）/ `custom`（父级 load/save 方法） |
 | `customIndexedDbConfig` | Object | `{}` | 内置 IndexedDB 库配置 `{ dbName, storeName, keyPath, version }` |
 | `customApiConfig` | Object | `{}` | 内置接口模式配置 `{ loadUrl, saveUrl, loadMethod, saveMethod, params, requestOptions, normalize, serialize, request }` |
-| `toolbarConfig` / `customConfig` | Object | `{}` | 额外 vxe 配置 |
+| `toolbarConfig` / `customConfig` | Object | `{}` | 额外 vxe 配置；`toolbarConfig.slots` 可映射工具栏子插槽（见「插槽」章节） |
 | `virtualXConfig` / `virtualYConfig` | Object | `null` | 横向 / 纵向虚拟滚动配置。未传时按阈值自动启用：数据列 > 26 启用横向、行数 > 200 启用纵向（数据列不计复选/单选/序号/展开/操作列）；传入则覆盖默认，如 `{ enabled: false }` 强制关闭 |
 
 ---
@@ -1215,4 +1403,4 @@ const onSave = async () => {
 
 表单搜索 ↔ 表头过滤双向联动 + 图表统计 + 过滤条件浏览器缓存（`filterStorage`）的完整示例见 [src/views/TableFilterLinkDemo.vue](src/views/TableFilterLinkDemo.vue)（路由 `/table-filter-link`）。
 
-覆盖全部场景的综合示例见 [src/views/TableFilterLinkFullDemo.vue](src/views/TableFilterLinkFullDemo.vue)（路由 `/table-filter-link-full`）：四种过滤类型、远程 `requestApi`、默认过滤值、表单 ↔ 表头 ↔ 图表双向联动、`setFilterState` 强制重查 / 重置 / 清空，以及 `localStorage` / `indexedDB` / `api`（数据库接口模拟）三种持久化方案切换与刷新恢复。
+覆盖全部场景的综合示例见 [src/views/TableFilterLinkFullDemo.vue](src/views/TableFilterLinkFullDemo.vue)（路由 `/table-filter-link-full`）：四种过滤类型、远程 `requestApi`、默认过滤值、表单 ↔ 表头 ↔ 图表双向联动、`localStorage` / `indexedDB` / `api`（数据库接口模拟）三种持久化方案切换与刷新恢复；并演示 `setFilterState` 同值不强制不请求 vs `force: true` 重查、`search({ filters, aa })` 的普通参数合并与过滤字段回显、重挂后立即 `search` / `setFilterState` 的内部就绪等待，页面底部还有「本次修改 / 常见疑问说明」。

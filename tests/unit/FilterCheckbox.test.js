@@ -104,6 +104,9 @@ describe("FilterCheckbox 组件（jsdom 全量兜底渲染）", () => {
     expect(labels(wrapper)).toEqual(["空", "正常"]);
   });
 
+});
+
+describe("FilterCheckbox 组件（选择与搜索）", () => {
   it("本地提取选项的空 value 统一使用 label", async () => {
     const option = makeOption();
     const wrapper = mountFC({
@@ -175,6 +178,9 @@ describe("FilterCheckbox 组件（jsdom 全量兜底渲染）", () => {
     expect(isIndeterminate(header(wrapper))).toBe(true);
   });
 
+});
+
+describe("FilterCheckbox 组件（空态、搜索与远程选项）", () => {
   it("搜索无匹配 / 无任何选项时显示「无匹配数据」", async () => {
     const option = makeOption();
     const wrapper = mountFC({
@@ -229,17 +235,22 @@ describe("FilterCheckbox 组件（jsdom 全量兜底渲染）", () => {
     const fetchFilterOptions = vi
       .fn()
       .mockResolvedValue([{ label: "远程项", value: "r1" }]);
+    const hasRemoteFilterAPI = vi.fn(() => true);
     const ctx = {
-      hasRemoteFilterAPI: () => true,
+      hasRemoteFilterAPI,
       fetchFilterOptions,
       filterRefetchCounter: reactive({ f: 0 }),
     };
     const wrapper = mountFC({ ctx });
     await flushPromises();
+    expect(hasRemoteFilterAPI).toHaveBeenCalledWith("f");
     expect(fetchFilterOptions).toHaveBeenCalledWith("f");
     expect(labels(wrapper)).toEqual(["远程项"]);
   });
 
+});
+
+describe("FilterCheckbox 组件（已选值回显）", () => {
   it("远程选项空 value 使用 label，面板刷新后不重复补项", async () => {
     const counter = reactive({ f: 0 });
     const fetchFilterOptions = vi.fn().mockResolvedValue([
@@ -357,6 +368,9 @@ describe("FilterCheckbox 远程分页 + 联想搜索", () => {
     expect(items(wrapper).every((item) => item.classes().includes("is-checked"))).toBe(true);
   });
 
+});
+
+describe("FilterCheckbox 远程分页 + 联想搜索（后端联想与竞态）", () => {
   it("联想搜索走后端：防抖 300ms 后携带 keyword 重置到第 1 页；等待期不做本地过滤", async () => {
     vi.useFakeTimers();
     try {
@@ -440,6 +454,9 @@ describe("FilterCheckbox 远程分页 + 联想搜索", () => {
     expect(wrapper.find(".filter-checkbox__list-status .is-end").exists()).toBe(true);
   });
 
+});
+
+describe("FilterCheckbox 远程分页 + 联想搜索（跨页与返回兜底）", () => {
   it("已选值跨页保持（未加载页中的值不丢失）；全选作用于所有已加载页", async () => {
     const option = makeOption({ values: ["v30", "zz-未加载"] }); // v30 在第 2 页
     const fetch = vi.fn(async (f, q) => ({

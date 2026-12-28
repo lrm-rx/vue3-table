@@ -25,8 +25,13 @@ import { nanoid } from "nanoid";
 // 注册表头过滤渲染器（高阶复用），作为模块副作用执行一次
 import "./renderers/renderers.js";
 import { FILTER_DEFAULTS, isFilterActive } from "./filters/filter-config.js";
-// 事件清单（vxe-grid 透传事件 + TablePro 自身事件），用于 defineEmits 与原生事件转发
-import { FORWARD_GRID_EVENTS, TABLE_PRO_EVENTS } from "./utils/events.js";
+// 事件与插槽透传清单（vxe-grid 透传事件 + TablePro 自身事件 + grid 具名插槽）
+import {
+  FORWARD_GRID_EVENTS,
+  TABLE_PRO_EVENTS,
+  GRID_PASSTHROUGH_SLOT_NAMES,
+  TOOLBAR_SUBSLOT_MAP,
+} from "./utils/events.js";
 import { useTable } from "@/hooks/useTable";
 import { useSelection } from "@/hooks/useSelection";
 // 抽离的分页组件
@@ -128,7 +133,7 @@ const props = defineProps({
   // true（开启）：后端不参与列过滤/排序 —— 组件对当前数据全量本地过滤 + 排序后再渲染，
   //   FilterCheckbox 面板打开时也不会调用 requestFilterAPI（回退列配置的静态 options）；
   // false（关闭，默认）：后端参与 —— 过滤/排序参数随 requestApi 远程检索，
-  //   FilterCheckbox 选项由 requestFilterAPI 远程提供（未传则仍回退静态 options）。
+  //   FilterCheckbox 选项优先由 requestFilterAPI 远程提供；未传时可回退 customFilterMethods，均未传则回退静态 options。
   localFilterSort: { type: Boolean, default: false },
   // 树表格配置：仅显式传入时启用（默认 null 走平铺模式）。
   // 注意不能默认 {}：vxe 收到非空 treeConfig 即进入树模式，getTableData().fullData
@@ -245,6 +250,10 @@ const props = defineProps({
   // 过滤选项远程接口（FilterCheckbox 列在面板打开时自动拉取）
   // 接收组合参数 { field, filters }，返回选项数组（Promise）
   requestFilterAPI: { type: Function, default: null },
+  // 自定义过滤选项方法（仅当未传 requestFilterAPI 时生效；当前用于 FilterCheckbox）
+  // 支持：函数 (params) => options | Promise<options>；
+  // 对象：{ [field]: fn, FilterCheckbox: fn, checkbox: fn, default: fn }（按 field → 类型 → default 优先级）
+  customFilterMethods: { type: [Function, Object], default: null },
   // 过滤选项远程接口返回数据的回调函数，可以对数据进行处理
   filterDataCallback: { type: Function, default: null },
   // 过滤选项 label/value 自定义键名，默认 { label: "label", value: "value" }
@@ -1357,7 +1366,18 @@ const filterBootstrapPending = ref(!!filterStorageAdapter || props.filters != nu
 let filterModelReady = false;
 let filterModelDisposed = false;
 let lastFilterModelState = null;
-let pendingFilterModelProp = null;
+let pendingFilterAction = null;
+let pendingSearchRequest = false;
+
+// 就绪前的过滤变更先排队（只保留最后一次）；就绪后由内部统一应用并触发一次查询
+const queuePendingFilterAction = (state, source, force = false) => {
+  const prevForce = pendingFilterAction ? pendingFilterAction.force : false;
+  pendingFilterAction = {
+    state: cloneFilterState(state),
+    source,
+    force: !!(force || prevForce),
+  };
+};
 
 // 将规范过滤状态写入 vxe 列（仅写每列首个 filter 项；其余附加项置为未激活）。
 // state 中未出现的字段按空过滤处理（replace 语义）。
@@ -1478,7 +1498,42 @@ const applyCanonicalFilterState = (state, options = {}) => {
 
 const setFilterState = (state, options = {}) => {
   const normalized = normalizeFilterState(state, filterFieldTypes.value);
+  if (!filterModelReady) {
+    queuePendingFilterAction(normalized, "method", !!options.force);
+    return true;
+  }
   return applyCanonicalFilterState(normalized, options);
+};
+
+// 实例 search 支持可选参数：普通字段合并进 searchParam；filters 走规范过滤模型（高亮表头）
+const runSearch = (params) => {
+  if (params == null || typeof params !== "object" || Array.isArray(params)) {
+    if (!filterModelReady) {
+      pendingSearchRequest = true;
+      return undefined;
+    }
+    return tableHook.search();
+  }
+  const hasFilters = Object.prototype.hasOwnProperty.call(params, "filters");
+  const { filters: filterState, ...queryParams } = params;
+  if (Object.keys(queryParams).length) {
+    Object.assign(tableHook.searchParam.value, queryParams);
+  }
+  if (hasFilters) {
+    if (!filterModelReady) pendingSearchRequest = true;
+    // 显式调用 search 一定触发查询：即使过滤状态一致也 force
+    setFilterState(filterState == null ? {} : filterState, { force: true });
+    // 本地过滤排序模式下 setFilterState 只触发本地重算；search 语义还需要拉取远程当前页
+    if (filterModelReady && props.localFilterSort && isRemoteMode.value) {
+      tableHook.search();
+    }
+    return undefined;
+  }
+  if (!filterModelReady) {
+    pendingSearchRequest = true;
+    return undefined;
+  }
+  return tableHook.search();
 };
 
 // 外部 v-model:filters 变化 → 替换表头过滤并触发查询（与内部状态相同则跳过）
@@ -1486,8 +1541,8 @@ const handleFilterModelPropChange = (next) => {
   // null / undefined 视作清空（仅在已初始化后的 prop 变化中生效；初始 null 表示未受控）
   const normalized = normalizeFilterState(next == null ? {} : next, filterFieldTypes.value);
   if (!filterModelReady) {
-    // 首次异步缓存加载期间用户先改变 filters：记录下来，加载完成后以最新 prop 为准
-    pendingFilterModelProp = normalized;
+    // 就绪前父级先改变 filters：排队，加载完成后以最新 prop 为准并触发查询
+    queuePendingFilterAction(normalized, "prop");
     return;
   }
   // 由父级驱动的变化：先把 last 对齐，避免把规范化结果再回写父级（防止改写父级多余字段）
@@ -1511,12 +1566,54 @@ const loadInitialFilterState = async () => {
   }
 };
 
-// vxe-grid 在挂载后的第 2 个 nextTick 才完成内部列初始化；等列就绪后再读取默认过滤状态
+// 列配置异步预取期间表格尚未挂载：先等预取完成，再等 vxe-grid 内部列初始化
+const waitForCustomStoreReady = () => {
+  if (customStoreReady.value) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const stop = watch(customStoreReady, (ready) => {
+      if (!ready) return;
+      stop();
+      resolve(true);
+    });
+  });
+};
+
 const waitForFilterColumns = async () => {
-  for (let i = 0; i < 6; i += 1) {
+  await waitForCustomStoreReady();
+  if (filterModelDisposed) return false;
+  // vxe-grid 在挂载后的第 2 个 nextTick 才完成内部列初始化；
+  // 预取完成到表格挂载之间也可能经过多个微任务，留出足够轮次等待列出现
+  for (let i = 0; i < 30; i += 1) {
     await nextTick();
+    if (filterModelDisposed) return false;
     const cols = gridRef.value?.getColumns?.();
     if (Array.isArray(cols) && cols.length > 0) return true;
+  }
+  return false;
+};
+
+// 就绪前收到的 setFilterState / v-model 改动：在列真正可用后统一应用并触发一次查询
+const applyPendingFilterAction = () => {
+  if (pendingFilterAction === null) return false;
+  const pending = pendingFilterAction;
+  pendingFilterAction = null;
+  // 父级驱动的改动不重复回写 update:filters；方法驱动的改动正常 emit 最新规范状态
+  if (pending.source === "prop") {
+    lastFilterModelState = cloneFilterState(pending.state);
+  }
+  return applyCanonicalFilterState(pending.state, { force: pending.force });
+};
+
+const flushPendingSearchRequest = () => {
+  if (!pendingSearchRequest) return false;
+  pendingSearchRequest = false;
+  if (isRemoteMode.value) {
+    tableHook.search();
+    return true;
+  }
+  if (props.localFilterSort) {
+    bumpLocalFilterSort();
+    return true;
   }
   return false;
 };
@@ -1524,12 +1621,17 @@ const waitForFilterColumns = async () => {
 const seedFilterModelWhenReady = async () => {
   await waitForFilterColumns();
   if (filterModelDisposed) return;
-  seedInitialFilterModel(getFilterState());
-  if (pendingFilterModelProp !== null) {
-    const pending = pendingFilterModelProp;
-    pendingFilterModelProp = null;
-    handleFilterModelPropChange(pending);
+  filterModelReady = true;
+  if (applyPendingFilterAction()) {
+    // 非本地模式下的 applyCanonical 已经完成本次查询；本地模式则还需补一次显式 search 请求
+    if (props.localFilterSort && pendingSearchRequest) {
+      flushPendingSearchRequest();
+    }
+    pendingSearchRequest = false;
+    return;
   }
+  seedInitialFilterModel(getFilterState());
+  flushPendingSearchRequest();
 };
 
 const resolveInitialFilterState = async () => {
@@ -1545,14 +1647,19 @@ const resolveInitialFilterState = async () => {
 };
 
 const bootstrapFilterStateModel = async () => {
-  // 等待 vxe-grid 完成内部列初始化（首屏默认过滤值此时才可被收集）
+  // 等待列配置预取与 vxe-grid 内部列初始化（首屏默认过滤值此时才可被收集）
   await waitForFilterColumns();
   let state = await resolveInitialFilterState();
   if (filterModelDisposed) return;
-  // 等待缓存期间父级可能已修改 filters：用户最新操作优先于旧缓存
-  if (pendingFilterModelProp !== null) {
-    state = pendingFilterModelProp;
-    pendingFilterModelProp = null;
+  // 等待期间父级可能已修改 filters 或调用 setFilterState：最新操作优先于旧缓存
+  let shouldSearchAfterPending = false;
+  if (pendingFilterAction !== null) {
+    const pending = pendingFilterAction;
+    pendingFilterAction = null;
+    // 与就绪后调用 setFilterState 的语义保持一致：同值需显式 force 才重查
+    shouldSearchAfterPending =
+      pending.force || !isSameFilterState(state, pending.state);
+    state = pending.state;
   }
   writeFilterStateToColumns(state);
   const payload = getFilterSortState();
@@ -1562,10 +1669,14 @@ const bootstrapFilterStateModel = async () => {
   filterModelReady = true;
   seedInitialFilterModel(state);
   if (props.localFilterSort) bumpLocalFilterSort({ immediate: true });
-  if (isRemoteMode.value && props.requestAuto) {
+  if (
+    isRemoteMode.value &&
+    (props.requestAuto || shouldSearchAfterPending || pendingSearchRequest)
+  ) {
     tableHook.updatedTotalParam();
     tableHook.getTableList();
   }
+  pendingSearchRequest = false;
   filterBootstrapPending.value = false;
 };
 
@@ -2070,7 +2181,6 @@ onMounted(() => {
     tableHook.updatedTotalParam();
     tableHook.getTableList();
   }
-  filterModelReady = true;
   // 把默认过滤状态同步给 v-model:filters 监听方（等待 vxe 列初始化完成后再读取；
   // 与父级已有状态相同则跳过）
   seedFilterModelWhenReady();
@@ -2402,7 +2512,27 @@ const getLocalCheckboxOptions = (field) => {
   return extractCheckboxOptions(all, field, filters);
 };
 
-// query 缺省（旧式全量调用）：requestFilterAPI 收到 { field, filters }，返回映射后的选项数组。
+// 自定义过滤选项方法：未传 requestFilterAPI 时作为 FilterCheckbox 的回退数据源
+// 支持函数直接作为 checkbox 方法，也支持按 field / 类型 / default 索引的对象方法表
+const getCustomFilterMethod = (field) => {
+  const methods = props.customFilterMethods;
+  if (typeof methods === "function") return methods;
+  if (!methods || typeof methods !== "object") return null;
+  const candidates = [field, "FilterCheckbox", "checkbox", "default"];
+  for (const key of candidates) {
+    if (key != null && typeof methods[key] === "function") {
+      return methods[key].bind(methods);
+    }
+  }
+  return null;
+};
+
+const hasFilterOptionRequest = (field) =>
+  typeof props.requestFilterAPI === "function" ||
+  typeof getCustomFilterMethod(field) === "function";
+
+// query 缺省（旧式全量调用）：请求方法收到 { field, filters }，返回映射后的选项数组。
+// 数据源：优先 requestFilterAPI；未传时回退 customFilterMethods（仅 FilterCheckbox 使用）。
 // query = { keyword, pageNum, pageSize }（分页/联想搜索调用）：额外透传分页与关键字参数，
 //   返回 { options, total, paged }；后端若仍只返回数组则 paged=false（单页兜底，兼容渐进接入）。
 const fetchFilterOptions = async (field, query = null) => {
@@ -2410,7 +2540,11 @@ const fetchFilterOptions = async (field, query = null) => {
   // FilterCheckbox 自动回退到列配置 filterRender.props.options 静态选项；
   // 静态 options 也未配置时，由 FilterCheckbox 调 getLocalCheckboxOptions 从全量数据提取
   if (props.localFilterSort) return null;
-  if (typeof props.requestFilterAPI !== "function") return null;
+  const optionRequest =
+    typeof props.requestFilterAPI === "function"
+      ? props.requestFilterAPI
+      : getCustomFilterMethod(field);
+  if (typeof optionRequest !== "function") return null;
   try {
     // 排除当前列自身的过滤：选项按「其他列」条件级联（与本地提取语义一致），
     // 自身已确认的勾选值不参与选项源过滤，确保确认后重开仍返回完整选项集合
@@ -2422,7 +2556,7 @@ const fetchFilterOptions = async (field, query = null) => {
       apiParams.pageNum = query.pageNum;
       apiParams.pageSize = query.pageSize;
     }
-    let res = await props.requestFilterAPI(apiParams);
+    let res = await optionRequest(apiParams);
     // filterDataCallback 对原始数据二次处理（提取 data / 重命名 / 过滤无效项等）
     if (typeof props.filterDataCallback === "function") {
       res = props.filterDataCallback(res);
@@ -2460,10 +2594,10 @@ provide("tableProFilterContext", {
   fetchFilterOptions,
   // 本地过滤排序模式下，未配置静态 options 时从分页前全量数据提取勾选项
   getLocalCheckboxOptions,
-  // 是否启用远程过滤选项（FilterCheckbox 据此决定远程/静态模式）：
-  // 本地过滤排序开关开启时恒为 false（不触发 requestFilterAPI，回退静态 options）
-  hasRemoteFilterAPI: () =>
-    !props.localFilterSort && typeof props.requestFilterAPI === "function",
+  // 是否启用远程/自定义过滤选项（FilterCheckbox 据此决定远程/静态模式）：
+  // 本地过滤排序开关开启时恒为 false（不触发选项接口，回退静态 options）
+  hasRemoteFilterAPI: (field) =>
+    !props.localFilterSort && hasFilterOptionRequest(field),
   // 每列重新拉取计数器：面板打开 bump 一次，FilterCheckbox 监听后强制重新 fetch
   filterRefetchCounter,
   clearCurrent: resetColumnFilter,
@@ -2587,6 +2721,13 @@ const hasColumnFilter = computed(() => {
 })
 
 // ========== 工具栏配置（vxe-grid 配置式）==========
+// TablePro 已显式实现的插槽：通用透传时排除，避免动态模板重复定义同名插槽
+const EXPLICIT_SLOT_NAMES = new Set([
+  "customLoading",
+  "empty",
+  "pager",
+  ...Object.values(TOOLBAR_SUBSLOT_MAP),
+]);
 const toolbarConfig = computed(() => {
   if (!props.showToolbar) return;
   const userCfg = props.toolbarConfig || {};
@@ -2607,10 +2748,19 @@ const toolbarConfig = computed(() => {
   };
   // 用户自定义按钮走 buttons，内置「重置过滤」走 toolSuffix 插槽（右侧工具区）
   cfg.buttons = [...(userCfg.buttons || [])];
+  // 父级提供的内置工具栏子插槽默认映射；toolbarConfig.slots 显式配置优先
+  const defaultSlots = {
+    buttons: TOOLBAR_SUBSLOT_MAP.buttons,
+    toolSuffix: TOOLBAR_SUBSLOT_MAP.toolSuffix,
+  };
+  Object.entries(TOOLBAR_SUBSLOT_MAP).forEach(([key, slotName]) => {
+    if (defaultSlots[key]) return;
+    if (typeof slots?.[slotName] === "function") defaultSlots[key] = slotName;
+  });
   cfg.slots = {
-    toolSuffix: "toolbarToolSuffix",
+    ...defaultSlots,
     ...(userCfg.slots || {}),
-    buttons: "toolbarButtons",
+    buttons: TOOLBAR_SUBSLOT_MAP.buttons,
   };
   Object.keys(cfg).forEach((k) => cfg[k] == null && delete cfg[k]);
   return cfg;
@@ -2866,7 +3016,25 @@ const passthroughSlotNames = computed(() => {
     })
   }
 
+  // (3) toolbarConfig.slots 中字符串引用的父级插槽（配置式工具栏子插槽自定义名称）
+  const toolbarSlots = props.toolbarConfig?.slots
+  if (toolbarSlots && typeof toolbarSlots === 'object') {
+    Object.values(toolbarSlots).forEach((n) => {
+      if (typeof n !== 'string' || !n || EXPLICIT_SLOT_NAMES.has(n)) return
+      if (typeof slots?.[n] === 'function') nameSet.add(n)
+    })
+  }
+
   return Array.from(nameSet)
+})
+
+// vxe-grid 顶层 / 表格级具名插槽透传：仅转发父级真实提供的插槽，alias 各自独立转发。
+// 已被列插槽透传收集的名字不重复转发，避免动态模板重复定义同名插槽。
+const gridPassthroughSlotNames = computed(() => {
+  const used = new Set(passthroughSlotNames.value)
+  return GRID_PASSTHROUGH_SLOT_NAMES.filter(
+    (name) => typeof slots?.[name] === 'function' && !used.has(name),
+  )
 })
 
 // ========== vxe-grid 原生事件透传 ==========
@@ -3439,7 +3607,6 @@ defineExpose({
   // ========== 规范过滤模型（v-model:filters / 程序化设置）==========
   getFilterState,
   setFilterState,
-  applyFilterState: setFilterState,
   // ========== 表头过滤参数（对外可读）==========
   getFilterParams,
   lastFilterParamKeys,
@@ -3448,7 +3615,7 @@ defineExpose({
   localPager,
   // ========== useTable 暴露（远程模式可用）==========
   getTableList: tableHook.getTableList,
-  search: tableHook.search,
+  search: runSearch,
   reset: tableHook.reset,
   tableData: tableHook.tableData,
   pageable: tableHook.pageable,
@@ -3486,79 +3653,97 @@ defineExpose({
     ]"
     :style="attrs.style"
   >
-    <div class="table-pro__body">
-      <!-- 列配置预取中：用骨架屏承接等待，配置就绪后再挂载表格，避免列配置闪动 -->
-      <div
-        v-if="!customStoreReady"
-        ref="customLoadingRef"
-        class="table-pro__custom-loading"
+    <!-- 列配置预取中：用骨架屏承接等待，配置就绪后再挂载表格，避免列配置闪动 -->
+    <div
+      v-if="!customStoreReady"
+      ref="customLoadingRef"
+      class="table-pro__custom-loading"
+    >
+      <slot name="customLoading">
+        <div class="table-pro__custom-loading-header">
+          <span
+            v-for="c in 4"
+            :key="c"
+            class="table-pro__custom-loading-cell"
+          />
+        </div>
+        <div
+          v-for="i in customLoadingRowCount"
+          :key="i"
+          class="table-pro__custom-loading-row"
+        >
+          <span
+            v-for="c in 4"
+            :key="c"
+            class="table-pro__custom-loading-cell"
+          />
+        </div>
+      </slot>
+    </div>
+    <vxe-grid
+      v-else
+      ref="gridRef"
+      v-bind="gridProps"
+    >
+      <template #toolbarButtons="scope">
+        <slot
+          name="toolbarButtons"
+          v-bind="{
+            ...scope,
+            // 单选/多选收集的数据（useSelection）
+            isSelected,
+            selectedList,
+            selectedListIds,
+            selectedRow,
+            selectedId,
+            isRadioSelected,
+            // 单选/多选 v-model 绑定值（row 模式为行对象 / key 模式为唯一标识）
+            selectedRowsValue,
+            selectedRowValue,
+            clearSelection: clearSelectionWithModel,
+          }"
+        />
+      </template>
+      <template #toolbarToolSuffix="scope">
+        <slot name="toolbarToolSuffix" v-bind="scope" />
+        <vxe-button
+          v-if="toolbarConfig?.wrapToggle"
+          circle
+          :icon="wrapText ? 'vxe-icon-menu-unfold' : 'vxe-icon-menu-fold'"
+          :title="wrapText ? '取消文本换行' : '文本换行'"
+          class="table-pro__toggle-wrap-btn"
+          @click="toggleWrapText"
+        />
+        <vxe-button
+          v-if="toolbarConfig?.resetFilter && hasColumnFilter"
+          circle
+          icon="vxe-icon-funnel-clear"
+          title="重置过滤"
+          class="table-pro__reset-filter-btn"
+          @click="onResetAllFilter"
+        />
+      </template>
+      <template
+        v-if="slots.toolbarButtonPrefix"
+        #toolbarButtonPrefix="scope"
       >
-        <slot name="customLoading">
-          <div class="table-pro__custom-loading-header">
-            <span
-              v-for="c in 4"
-              :key="c"
-              class="table-pro__custom-loading-cell"
-            />
-          </div>
-          <div
-            v-for="i in customLoadingRowCount"
-            :key="i"
-            class="table-pro__custom-loading-row"
-          >
-            <span
-              v-for="c in 4"
-              :key="c"
-              class="table-pro__custom-loading-cell"
-            />
-          </div>
-        </slot>
-      </div>
-      <vxe-grid
-        v-else
-        ref="gridRef"
-        v-bind="gridProps"
+        <slot name="toolbarButtonPrefix" v-bind="scope" />
+      </template>
+      <template
+        v-if="slots.toolbarButtonSuffix"
+        #toolbarButtonSuffix="scope"
       >
-        <template #toolbarButtons="scope">
-          <slot
-            name="toolbarButtons"
-            v-bind="{
-              ...scope,
-              // 单选/多选收集的数据（useSelection）
-              isSelected,
-              selectedList,
-              selectedListIds,
-              selectedRow,
-              selectedId,
-              isRadioSelected,
-              // 单选/多选 v-model 绑定值（row 模式为行对象 / key 模式为唯一标识）
-              selectedRowsValue,
-              selectedRowValue,
-              clearSelection: clearSelectionWithModel,
-            }"
-          />
-        </template>
-        <template #toolbarToolSuffix="scope">
-          <slot name="toolbarToolSuffix" v-bind="scope" />
-          <vxe-button
-            v-if="toolbarConfig?.wrapToggle"
-            circle
-            :icon="wrapText ? 'vxe-icon-menu-unfold' : 'vxe-icon-menu-fold'"
-            :title="wrapText ? '取消文本换行' : '文本换行'"
-            class="table-pro__toggle-wrap-btn"
-            @click="toggleWrapText"
-          />
-          <vxe-button
-            v-if="toolbarConfig?.resetFilter && hasColumnFilter"
-            circle
-            icon="vxe-icon-funnel-clear"
-            title="重置过滤"
-            class="table-pro__reset-filter-btn"
-            @click="onResetAllFilter"
-          />
-        </template>
+        <slot name="toolbarButtonSuffix" v-bind="scope" />
+      </template>
+      <template v-if="slots.toolbarTools" #toolbarTools="scope">
+        <slot name="toolbarTools" v-bind="scope" />
+      </template>
+      <template v-if="slots.toolbarToolPrefix" #toolbarToolPrefix="scope">
+        <slot name="toolbarToolPrefix" v-bind="scope" />
+      </template>
 
-        <template #empty>
+      <template #empty="scope">
+        <slot name="empty" v-bind="scope">
           <div class="table-pro__empty">
             <span>{{ emptyText }}</span>
             <button
@@ -3570,24 +3755,33 @@ defineExpose({
               返回第 {{ emptyTempPage }} 页
             </button>
           </div>
-        </template>
+        </slot>
+      </template>
 
-        <!-- 外部 cell_xxx / edit_xxx / header_xxx 具名插槽透传（详细用法见 README） -->
-        <template
-          v-for="slotName in passthroughSlotNames"
-          :key="slotName"
-          #[slotName]="scope"
-        >
-          <slot :name="slotName" v-bind="scope" />
-        </template>
-      </vxe-grid>
-    </div>
-    <Pagination
-      v-if="pagination"
-      :pager-config="currentPager"
-      :before-page-change="beforePageChange"
-      @change="onPagerChange"
-    />
+      <!-- 外部 cell_xxx / edit_xxx / header_xxx 具名插槽透传（详细用法见 README） -->
+      <template
+        v-for="slotName in passthroughSlotNames"
+        :key="slotName"
+        #[slotName]="scope"
+      >
+        <slot :name="slotName" v-bind="scope" />
+      </template>
+      <!-- vxe-grid 顶层 / 表格级具名插槽透传（form、toolbar、top、left、right、bottom、loading、tooltip 等） -->
+      <template
+        v-for="slotName in gridPassthroughSlotNames"
+        :key="`grid-${slotName}`"
+        #[slotName]="scope"
+      >
+        <slot :name="slotName" v-bind="scope" />
+      </template>
+      <template v-if="pagination" #pager>
+        <Pagination
+          :pager-config="currentPager"
+          :before-page-change="beforePageChange"
+          @change="onPagerChange"
+        />
+      </template>
+    </vxe-grid>
   </div>
 </template>
 

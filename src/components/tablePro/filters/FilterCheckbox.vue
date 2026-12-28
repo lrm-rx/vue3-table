@@ -75,7 +75,7 @@ const loading = ref(false)
 const useRemote = computed(
   () =>
     typeof ctx?.fetchFilterOptions === 'function' &&
-    ctx?.hasRemoteFilterAPI?.() === true,
+    ctx?.hasRemoteFilterAPI?.(props.field) === true,
 )
 
 // 是否从本地全量数据提取选项：非远程模式 + 未配置静态 options（或为空数组）

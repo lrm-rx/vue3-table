@@ -65,7 +65,7 @@ const FILTER_COLUMNS = [
 const makeRemoteApi = (rows = [{ id: 1, name: "张三", role: "admin" }]) =>
   vi.fn(async () => ({ list: rows, total: rows.length }));
 
-const mountPro = async (props = {}) => {
+const mountProRaw = (props = {}) => {
   const wrapper = mount(TablePro, {
     attachTo: document.body,
     props: {
@@ -81,6 +81,11 @@ const mountPro = async (props = {}) => {
     },
   });
   wrappers.push(wrapper);
+  return wrapper;
+};
+
+const mountPro = async (props = {}) => {
+  const wrapper = mountProRaw(props);
   await settle(100);
   return wrapper;
 };
@@ -129,6 +134,9 @@ describe("TablePro 规范过滤模型边界", () => {
     expect(wrapper.emitted("update:filters")).toBeUndefined();
   });
 
+});
+
+describe("TablePro 规范过滤模型边界（输入规范化）", () => {
   it("setFilterState 规范化输入：trim、剔除空值/未知字段、不修改原对象，并同步规范模型", async () => {
     const api = makeRemoteApi();
     const wrapper = await mountPro({ requestApi: api });
@@ -162,10 +170,8 @@ describe("TablePro 规范过滤模型边界", () => {
     expect(wrapper.vm.getFilterState()).toEqual({});
     expect(api.mock.calls.at(-1)[0].name).toBeUndefined();
 
-    // applyFilterState 为 setFilterState 的同义暴露方法
-    expect(wrapper.vm.applyFilterState({ role: ["viewer"] })).toBe(true);
-    await settle(80);
-    expect(wrapper.vm.getFilterState()).toEqual({ role: ["viewer"] });
+    // 只保留 setFilterState，不再导出同义别名 applyFilterState
+    expect(wrapper.vm.applyFilterState).toBeUndefined();
   });
 
   it("已打开表头过滤面板的未确认草稿：setFilterState 时关闭面板并丢弃草稿，不回滚旧状态", async () => {
@@ -223,6 +229,9 @@ describe("TablePro 规范过滤模型边界", () => {
     expect(wrapper.emitted("filter-storage-error")).toBeUndefined();
   });
 
+});
+
+describe("TablePro 规范过滤模型边界（草稿与缓存）", () => {
   it("慢保存串行队列：保存进行中产生多次变化时只保留最后一次待保存状态，不并发写", async () => {
     const resolvers = [];
     const save = vi.fn(
@@ -296,6 +305,9 @@ describe("TablePro 规范过滤模型边界", () => {
     expect(saved.filters).toEqual({});
   });
 
+});
+
+describe("TablePro 规范过滤模型边界（保存队列与清空）", () => {
   it("对外 resetAllFilter()：恢复默认并同步规范模型 / 查询 / update:filters / 持久化", async () => {
     const api = makeRemoteApi();
     const wrapper = await mountPro({
@@ -366,6 +378,9 @@ describe("TablePro 规范过滤模型边界", () => {
     expect(saved.filters).toEqual({ name: "默认", role: ["admin"] });
   });
 
+});
+
+describe("TablePro 规范过滤模型边界（重置）", () => {
   it("异步缓存加载期间父级先修改 filters：最新 prop 优先，不被迟到的旧缓存覆盖，首次请求使用最新条件", async () => {
     let resolveLoad;
     const load = vi.fn(
@@ -403,5 +418,241 @@ describe("TablePro 规范过滤模型边界", () => {
     expect(api).toHaveBeenCalledTimes(1);
     expect(api.mock.calls[0][0]).toMatchObject({ name: "用户先输入" });
     expect(api.mock.calls[0][0].role).toBeUndefined();
+  });
+
+  it("requestAuto=false：挂载不自动请求；调用 setFilterState 后按新条件请求，表头高亮且面板回显", async () => {
+    const api = makeRemoteApi();
+    const wrapper = await mountPro({ requestApi: api, requestAuto: false });
+    expect(api).not.toHaveBeenCalled();
+    expect(wrapper.vm.getFilterState()).toEqual({});
+
+    expect(wrapper.vm.setFilterState({ name: "张", role: ["admin"] })).toBe(true);
+    await settle(100);
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(api.mock.calls[0][0]).toMatchObject({ name: "张", role: ["admin"] });
+    const active = wrapper.vm
+      .getFilterSortState()
+      .filters.filter((item) => item.active)
+      .map((item) => item.field)
+      .sort();
+    expect(active).toEqual(["name", "role"]);
+
+    const filterBtn = document.querySelector(".vxe-cell--filter .vxe-filter--btn");
+    expect(filterBtn).toBeTruthy();
+    filterBtn.click();
+    await waitUntil(() => !!document.querySelector(".vxe-table--filter-wrapper input"));
+    expect(document.querySelector(".vxe-table--filter-wrapper input").value).toBe("张");
+  });
+
+});
+
+describe("TablePro 规范过滤模型边界（异步缓存与首屏请求）", () => {
+  it("setFilterState 在列就绪前调用：内部排队，就绪后应用最新状态并只请求一次（requestAuto=false）", async () => {
+    const api = makeRemoteApi();
+    const wrapper = mountProRaw({ requestApi: api, requestAuto: false });
+    expect(wrapper.vm.setFilterState({ name: "先输入" })).toBe(true);
+    expect(wrapper.vm.setFilterState({ name: "张", role: ["admin"] })).toBe(true);
+    expect(api).not.toHaveBeenCalled();
+
+    await waitUntil(
+      () =>
+        api.mock.calls.length === 1 &&
+        wrapper.vm.getFilterState().name === "张",
+    );
+    expect(wrapper.vm.getFilterState()).toEqual({ name: "张", role: ["admin"] });
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(api.mock.calls[0][0]).toMatchObject({ name: "张", role: ["admin"] });
+    expect(wrapper.emitted("update:filters").at(-1)[0]).toEqual({
+      name: "张",
+      role: ["admin"],
+    });
+  });
+
+  it("customLoadMethod 预取期间调用 setFilterState：内部等待预取和列就绪后应用并请求", async () => {
+    let resolveLoader;
+    const loader = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveLoader = resolve;
+        }),
+    );
+    const api = makeRemoteApi();
+    const wrapper = mountProRaw({
+      requestApi: api,
+      requestAuto: false,
+      tableId: "early-preload-filters",
+      customLoadMethod: loader,
+      customLoadTimeout: 2000,
+    });
+    expect(wrapper.vm.customStoreReady).toBe(false);
+    expect(wrapper.vm.setFilterState({ name: "张", role: ["admin"] })).toBe(true);
+    await settle(40);
+    expect(api).not.toHaveBeenCalled();
+
+    resolveLoader(null);
+    await waitUntil(
+      () =>
+        wrapper.vm.customStoreReady === true &&
+        api.mock.calls.length === 1 &&
+        wrapper.vm.getFilterState().name === "张",
+    );
+    expect(api.mock.calls[0][0]).toMatchObject({ name: "张", role: ["admin"] });
+    expect(wrapper.vm.getFilterState()).toEqual({ name: "张", role: ["admin"] });
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+});
+
+describe("TablePro 规范过滤模型边界（就绪前排队）", () => {
+  it("customLoadMethod 异步预取 + 初始 filters + requestAuto：预取/列就绪后才首次请求并携带过滤", async () => {
+    let resolveLoader;
+    const loader = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveLoader = resolve;
+        }),
+    );
+    const api = makeRemoteApi();
+    const wrapper = mountProRaw({
+      requestApi: api,
+      filters: { name: "张", role: ["admin"] },
+      tableId: "preload-initial-filters",
+      customLoadMethod: loader,
+      customLoadTimeout: 2000,
+    });
+    await settle(40);
+    expect(api).not.toHaveBeenCalled();
+
+    resolveLoader(null);
+    await waitUntil(
+      () =>
+        api.mock.calls.length === 1 &&
+        wrapper.vm.getFilterState().name === "张",
+    );
+    expect(api.mock.calls[0][0]).toMatchObject({ name: "张", role: ["admin"] });
+    expect(wrapper.vm.getFilterState()).toEqual({ name: "张", role: ["admin"] });
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it("filterStorage 异步加载期间调用 setFilterState：方法状态覆盖迟到缓存，就绪后请求一次（requestAuto=false）", async () => {
+    let resolveLoad;
+    const load = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+    const save = vi.fn(async () => {});
+    const api = makeRemoteApi();
+    const wrapper = mountProRaw({
+      requestApi: api,
+      requestAuto: false,
+      filterStorage: {
+        mode: "custom",
+        key: "pending-method",
+        load,
+        save,
+        loadTimeout: 2000,
+      },
+    });
+    expect(wrapper.vm.setFilterState({ name: "方法输入" })).toBe(true);
+    await waitUntil(() => load.mock.calls.length === 1);
+    expect(api).not.toHaveBeenCalled();
+
+    resolveLoad({ role: ["admin"] });
+    await waitUntil(
+      () =>
+        api.mock.calls.length === 1 &&
+        wrapper.vm.getFilterState().name === "方法输入",
+    );
+    expect(wrapper.vm.getFilterState()).toEqual({ name: "方法输入" });
+    expect(api.mock.calls[0][0]).toMatchObject({ name: "方法输入" });
+    expect(api.mock.calls[0][0].role).toBeUndefined();
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+});
+
+describe("TablePro 规范过滤模型边界（预取与异步加载）", () => {
+  it("search(params) 就绪后：普通查询参数合并、filters 同步表头高亮并携带过滤参数", async () => {
+    const api = makeRemoteApi();
+    const wrapper = await mountPro({ requestApi: api, requestAuto: false });
+    expect(api).not.toHaveBeenCalled();
+
+    wrapper.vm.search({ keyword: "关键字", tenantId: 7 });
+    await waitUntil(() => api.mock.calls.length === 1);
+    expect(api.mock.calls[0][0]).toMatchObject({ keyword: "关键字", tenantId: 7 });
+
+    wrapper.vm.search({
+      keyword: "第二",
+      filters: { name: "张", role: ["admin"] },
+    });
+    await waitUntil(
+      () =>
+        api.mock.calls.length === 2 &&
+        wrapper.vm.getFilterState().name === "张",
+    );
+    expect(api.mock.calls[1][0]).toMatchObject({
+      keyword: "第二",
+      tenantId: 7,
+      name: "张",
+      role: ["admin"],
+    });
+    expect(wrapper.vm.getFilterState()).toEqual({ name: "张", role: ["admin"] });
+    const filterBtn = document.querySelector(".vxe-cell--filter .vxe-filter--btn");
+    filterBtn.click();
+    await waitUntil(() => !!document.querySelector(".vxe-table--filter-wrapper input"));
+    expect(document.querySelector(".vxe-table--filter-wrapper input").value).toBe("张");
+
+    // 不带 filters 的 search(params) 不改变已有过滤条件；普通参数按合并语义保留
+    wrapper.vm.search({ keyword: "第三" });
+    await waitUntil(() => api.mock.calls.length === 3);
+    expect(api.mock.calls[2][0]).toMatchObject({
+      keyword: "第三",
+      tenantId: 7,
+      name: "张",
+      role: ["admin"],
+    });
+    expect(wrapper.vm.getFilterState()).toEqual({ name: "张", role: ["admin"] });
+
+    // 无参 search() 保持原 useTable.search 行为
+    wrapper.vm.search();
+    await waitUntil(() => api.mock.calls.length === 4);
+  });
+
+  it("search(params) 就绪前调用（含 filters）：内部排队就绪后应用过滤并只请求一次", async () => {
+    const api = makeRemoteApi();
+    const wrapper = mountProRaw({ requestApi: api, requestAuto: false });
+    wrapper.vm.search({
+      keyword: "早期",
+      filters: { name: "张", role: ["admin"] },
+    });
+    expect(api).not.toHaveBeenCalled();
+
+    await waitUntil(
+      () =>
+        api.mock.calls.length === 1 &&
+        wrapper.vm.getFilterState().name === "张",
+    );
+    expect(api.mock.calls[0][0]).toMatchObject({
+      keyword: "早期",
+      name: "张",
+      role: ["admin"],
+    });
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it("search(params) 仅普通参数且就绪前调用：等待内部就绪后请求一次", async () => {
+    const api = makeRemoteApi();
+    const wrapper = mountProRaw({ requestApi: api, requestAuto: false });
+    wrapper.vm.search({ keyword: "仅参数", tenantId: 9 });
+    expect(api).not.toHaveBeenCalled();
+
+    await waitUntil(() => api.mock.calls.length === 1);
+    expect(api.mock.calls[0][0]).toMatchObject({
+      keyword: "仅参数",
+      tenantId: 9,
+    });
+    expect(api).toHaveBeenCalledTimes(1);
   });
 });

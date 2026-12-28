@@ -216,7 +216,9 @@ describe("TableFilterLinkFullDemo 全场景示例", () => {
     });
     expect(readLocalSnapshot("table-filter-link-full-localStorage").version).toBe(1);
   });
+});
 
+describe("TableFilterLinkFullDemo 表单交互与缓存恢复", () => {
   it("重置默认 / 清空全部 / 强制重查按钮，以及真实表头过滤面板确认 → 表单/图表/缓存", async () => {
     const { wrapper } = await mountDemo();
     await waitDefaultReady(wrapper);
@@ -299,7 +301,9 @@ describe("TableFilterLinkFullDemo 全场景示例", () => {
     expect(second.wrapper.findAll(".table-pro .vxe-body--row").length).toBe(1);
     expect(chartMocks.instances.at(-1).option.series[0].data).toEqual([1, 0, 0, 0]);
   });
+});
 
+describe("TableFilterLinkFullDemo 存储模式", () => {
   it("IndexedDB 模式：切换后保存，重新挂载异步恢复，且不污染 localStorage 缓存", async () => {
     vi.stubGlobal("indexedDB", createFakeIndexedDB());
     const first = await mountDemo();
@@ -350,7 +354,9 @@ describe("TableFilterLinkFullDemo 全场景示例", () => {
     expect(lastParams(second.wrapper)).toMatchObject({ name: "员工06" });
     expect(second.router.currentRoute.value.query.mode).toBe("indexedDB");
   });
+});
 
+describe("TableFilterLinkFullDemo API 存储模式", () => {
   it("API（数据库接口模拟）模式：保存/恢复；切回 localStorage 时各自缓存独立且缓存优先", async () => {
     const first = await mountDemo();
     await waitDefaultReady(first.wrapper);
@@ -408,4 +414,67 @@ describe("TableFilterLinkFullDemo 全场景示例", () => {
     expect(lastParams(second.wrapper)).toMatchObject({ name: "员工01" });
     expect(readLocalSnapshot("table-filter-link-full-localStorage").filters.name).toBe("员工01");
   }, 20000);
+});
+
+describe("TableFilterLinkFullDemo 示例按钮", () => {
+  it("示例按钮：不强制同值不请求、force 重查、search(params) 合并 aa 且 filters 写回表头", async () => {
+    const { wrapper } = await mountDemo();
+    await waitDefaultReady(wrapper);
+    expect(requestCount(wrapper)).toBe(1);
+
+    await clickButton(wrapper, "应用条件（不强制）");
+    await settle(100);
+    expect(requestCount(wrapper)).toBe(1);
+    expect(wrapper.text()).toContain("条件与当前一致");
+
+    await clickButton(wrapper, "搜索（强制重查）");
+    await waitUntil(() => requestCount(wrapper) === 2);
+
+    const aaInput = wrapper.find('input[placeholder="如 xx"]');
+    expect(aaInput.exists()).toBe(true);
+    await aaInput.setValue("yy");
+    await clickButton(wrapper, "search({ filters, aa })");
+    await waitUntil(() => requestCount(wrapper) === 3);
+    expect(lastParams(wrapper)).toMatchObject({
+      aa: "yy",
+      role: ["管理员", "编辑", "开发者"],
+    });
+    expect(tableFilters(wrapper)).toEqual({
+      role: ["管理员", "编辑", "开发者"],
+    });
+    expect(wrapper.text()).toContain("filters 写回表头并高亮");
+
+    await clickButton(wrapper, "search({ aa }) 仅普通参数");
+    await waitUntil(() => requestCount(wrapper) === 4);
+    expect(lastParams(wrapper)).toMatchObject({
+      aa: "yy",
+      role: ["管理员", "编辑", "开发者"],
+    });
+    expect(tableFilters(wrapper)).toEqual({
+      role: ["管理员", "编辑", "开发者"],
+    });
+  });
+
+  it("示例按钮：重挂后立即 search 会由组件内部等待就绪，带 filters 与 aa 请求一次", async () => {
+    const { wrapper } = await mountDemo();
+    await waitDefaultReady(wrapper);
+    expect(requestCount(wrapper)).toBe(1);
+
+    await wrapper.find('input[placeholder="如 xx"]').setValue("early-aa");
+    await clickButton(wrapper, "重挂并立即 search（内部等待）");
+    await waitUntil(
+      () =>
+        requestCount(wrapper) === 2 &&
+        lastParams(wrapper).aa === "early-aa",
+    );
+    expect(lastParams(wrapper)).toMatchObject({
+      aa: "early-aa",
+      role: ["管理员", "编辑", "开发者"],
+    });
+    expect(tableFilters(wrapper)).toEqual({
+      role: ["管理员", "编辑", "开发者"],
+    });
+    await settle(150);
+    expect(requestCount(wrapper)).toBe(2);
+  });
 });

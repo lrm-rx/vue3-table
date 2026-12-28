@@ -1,28 +1,30 @@
 import { defineComponent, h, ref } from "vue";
 
+const createMockState = () => ({
+  // 模拟 vxe 内部列状态 / 排序状态 / 表格数据 / 变更记录集（getRecordset 返回值）
+  columns: [],
+  sorts: [],
+  fullData: [],
+  recordset: { insertRecords: [], removeRecords: [], updateRecords: [] },
+  calls: {
+    sort: [],
+    clearSort: 0,
+    clearFilter: 0,
+    exportData: 0,
+    clearValidate: 0,
+    insert: [],
+    remove: [],
+    loadData: [],
+    setCustomStoreData: [],
+  },
+});
+
 /**
  * vxe-grid 桩：捕获 TablePro 通过 v-bind 传入的全部 props/attrs，
  * 并提供 vxe 表格实例常用方法（由测试通过 api.mock 控制返回内容）。
  */
-export const createVxeGridStub = () => {
-  const mock = {
-    // 模拟 vxe 内部列状态 / 排序状态 / 表格数据 / 变更记录集（getRecordset 返回值）
-    columns: [],
-    sorts: [],
-    fullData: [],
-    recordset: { insertRecords: [], removeRecords: [], updateRecords: [] },
-    calls: {
-      sort: [],
-      clearSort: 0,
-      clearFilter: 0,
-      exportData: 0,
-      clearValidate: 0,
-      insert: [],
-      remove: [],
-      loadData: [],
-      setCustomStoreData: [],
-    },
-  };
+export const createVxeGridStub = (options = {}) => {
+  const mock = createMockState();
 
   const stub = defineComponent({
     name: "VxeGridStub",
@@ -93,7 +95,25 @@ export const createVxeGridStub = () => {
         resetCustom: () => Promise.resolve(),
       });
 
-      return () => h("div", { class: "vxe-grid-stub" }, slots.default ? slots.default() : null);
+      return () => {
+        const children = [
+          slots.default ? slots.default() : null,
+          slots.pager ? slots.pager({ $grid: null, $gantt: null }) : null,
+        ];
+        // 可选：以统一桩作用域渲染其余全部具名插槽，便于验证 TablePro 的插槽透传。
+        // 默认关闭，保持既有测试只渲染 default / pager 的行为。
+        if (options.renderAllSlots) {
+          Object.keys(slots).forEach((name) => {
+            if (name === "default" || name === "pager") return;
+            children.push(
+              h("div", { class: "vxe-grid-slot", "data-slot": name }, [
+                slots[name]({ $grid: "stub-grid", $gantt: "stub-gantt" }),
+              ]),
+            );
+          });
+        }
+        return h("div", { class: "vxe-grid-stub" }, children);
+      };
     },
   });
 

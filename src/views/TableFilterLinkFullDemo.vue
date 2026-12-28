@@ -14,6 +14,9 @@
  *      · 首次进入若已有缓存：在首次数据请求前恢复（请求参数即带缓存条件）
  *      · 刷新页面验证：表单 + 表头过滤 + 图表 + 表格全部按缓存恢复
  *   8. setFilterState({force:true}) 强制重查；重置默认条件；清空全部条件
+ *   9. 同值不传 force 不重复请求 vs force 重查；setFilterState 只认过滤字段（aa 等普通参数会被忽略）
+ *  10. search(params?)：filters 写表头高亮，普通参数（如 aa）合并进 searchParam
+ *  11. 重挂后立即 search：组件内部等待预取 / 列就绪后应用过滤并请求，父级无需 nextTick
  */
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -286,6 +289,9 @@ const filterStorageConfig = computed(() => {
 // ========== 请求日志（展示首屏/过滤变化时 requestApi 实际收到的参数）==========
 const requestLog = ref([]);
 const requestCount = ref(0);
+const businessParam = ref("xx");
+const tableMountSeq = ref(0);
+const actionHint = ref("");
 
 const listMatches = (selected, value) => {
   if (!Array.isArray(selected) || selected.length === 0) return true;
@@ -348,6 +354,45 @@ const handleSearch = () => {
   // 表单值已实时同步到 tableFilters；force 表示相同条件也重新查询
   tableRef.value?.setFilterState(buildFiltersFromForm(formData.value), { force: true });
   ElMessage.success("已触发重新查询（force）");
+};
+
+const handleApplyCurrentFilters = () => {
+  // 显式写 force: false 与省略 options 等价：状态有变化才查询，同值返回 false 且不请求
+  const applied = tableRef.value?.setFilterState(
+    buildFiltersFromForm(formData.value),
+    { force: false },
+  );
+  actionHint.value = applied
+    ? "条件有变化：setFilterState 已应用并触发一次查询"
+    : "条件与当前一致：setFilterState 返回 false，请求次数不变；需要重查请用“搜索（强制重查）”";
+  if (applied) ElMessage.success(actionHint.value);
+  else ElMessage.info(actionHint.value);
+};
+
+const handleSearchWithParams = () => {
+  tableRef.value?.search({
+    filters: buildFiltersFromForm(formData.value),
+    aa: businessParam.value || undefined,
+  });
+  actionHint.value =
+    "search({ filters, aa })：filters 写回表头并高亮；aa 作为普通查询参数进入 searchParam";
+};
+
+const handleSearchOnlyParam = () => {
+  tableRef.value?.search({ aa: businessParam.value || undefined });
+  actionHint.value =
+    "search({ aa })：不改动表头过滤；当前过滤条件保留，aa 只作为普通查询参数发送";
+};
+
+const handleEarlySearch = async () => {
+  tableMountSeq.value += 1;
+  await nextTick();
+  tableRef.value?.search({
+    filters: buildFiltersFromForm(formData.value),
+    aa: businessParam.value || undefined,
+  });
+  actionHint.value =
+    "已重新挂载并在列就绪前立即调用 search({ filters, aa })：组件内部会等待列配置预取和 vxe 列就绪，再应用过滤并只请求一次";
 };
 
 const handleResetDefaults = () => {
@@ -446,9 +491,23 @@ onBeforeUnmount(() => {
       <FormPro v-model="formData" :items="formItems" :columns="3" label-width="82px" />
       <div class="full-actions">
         <el-button type="primary" @click="handleSearch">搜索（强制重查）</el-button>
+        <el-button @click="handleApplyCurrentFilters">应用条件（不强制）</el-button>
+        <el-button @click="handleSearchWithParams">search({ filters, aa })</el-button>
+        <el-button @click="handleSearchOnlyParam">search({ aa }) 仅普通参数</el-button>
         <el-button @click="handleResetDefaults">重置默认条件</el-button>
         <el-button @click="handleClearAll">清空全部条件</el-button>
+        <el-button @click="handleEarlySearch">重挂并立即 search（内部等待）</el-button>
         <el-button @click="handleReload">刷新页面（验证缓存恢复）</el-button>
+      </div>
+      <div class="full-param-row">
+        <span class="full-label">普通查询参数 aa：</span>
+        <el-input
+          v-model="businessParam"
+          size="small"
+          placeholder="如 xx"
+          style="width: 160px"
+        />
+        <span class="full-hint">{{ actionHint }}</span>
       </div>
       <div class="full-mode-row">
         <span class="full-label">过滤条件存储方案：</span>
@@ -496,7 +555,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
       <TablePro
-        :key="storageMode"
+        :key="`${storageMode}:${tableMountSeq}`"
         ref="tableRef"
         v-model:filters="tableFilters"
         :columns="columns"
@@ -509,6 +568,49 @@ onBeforeUnmount(() => {
         height="auto"
         style="height: 460px"
       />
+    </el-card>
+
+    <el-card shadow="never" class="full-card">
+      <template #header>
+        <div class="full-title">④ 本次修改 / 常见疑问说明</div>
+      </template>
+      <ul class="full-notes">
+        <li>
+          <code>setFilterState(state, { force? })</code>
+          只处理表头规范过滤模型：按列配置的 <code>filterType</code> /
+          <code>filterRender</code> 写回表头并高亮；未出现的字段视为清空。<code>aa</code>
+          这类非过滤字段会被忽略，不会合并进
+          <code>searchParam</code>。
+        </li>
+        <li>
+          <code>search(params?)</code>：不传参保持原 <code>search()</code> 行为。传对象时，
+          <code>filters</code> 字段（规范过滤模型）会写回表头——<code>FilterInput</code>
+          显示文本、<code>FilterCheckbox</code> 勾选对应选项；其余字段如 <code>aa</code>
+          只合并进 <code>searchParam</code> 随请求发送，不写表头。不传
+          <code>filters</code> 时保留当前过滤条件。分页 / 排序仍通过
+          <code>pageable</code>、排序交互或 <code>initParam</code> 管理。
+        </li>
+        <li>
+          <code>force</code>：传入状态与当前过滤状态完全一致时，不传
+          <code>force</code> 的 <code>setFilterState</code> 返回 <code>false</code>
+          且不重复请求；显式写 <code>{ force: false }</code> 与省略等价。<code>{ force: true }</code>
+          用于同值重查。可点击「应用条件（不强制）」与「搜索（强制重查）」对比请求次数。
+        </li>
+        <li>
+          就绪等待：列配置异步预取（<code>customLoadMethod</code>）或 vxe 列尚未初始化时，
+          <code>setFilterState</code> / <code>search</code> 会在组件内部排队（只保留最后一次过滤状态），
+          就绪后统一应用并只请求一次，父级无需自行 <code>nextTick</code>。可点击「重挂并立即
+          search（内部等待）」验证。<code>requestAuto=false</code>
+          只关闭自动首屏请求，显式调用 <code>search</code> / <code>setFilterState</code>
+          仍会触发查询；仅传初始 <code>filters</code> prop 且无后续操作时不会自动请求。
+        </li>
+        <li>
+          旧的 <code>applyFilterState</code> 别名已删除，只保留
+          <code>setFilterState</code>。列没有过滤配置、或规范化后为空且与当前状态一致时，普通
+          <code>setFilterState</code> 不会请求；需要普通列表查询请使用
+          <code>requestAuto=true</code> 或 <code>search()</code> / <code>search(params)</code>。
+        </li>
+      </ul>
     </el-card>
   </div>
 </template>
@@ -540,6 +642,28 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   margin-top: 4px;
+}
+.full-param-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.full-hint {
+  color: #e6a23c;
+}
+.full-notes {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: #606266;
+}
+.full-notes code {
+  color: #409eff;
+  word-break: break-all;
 }
 .full-mode-row {
   display: flex;

@@ -83,3 +83,42 @@ export const TABLE_PRO_EVENTS = [
   // 列配置落库失败（内置接口 / 父级保存方法 reject），携带 { error, params }
   "custom-store-error",
 ];
+
+// ========== vxe-grid 顶层 / 表格级具名插槽透传清单 ==========
+// camelCase 与 kebab-case 别名均列出：form / toolbar / top / left / right / bottom
+// 由 grid 渲染对应区域；loading / tooltip / rowDragIcon / columnDragIcon /
+// headerTooltip / footerTooltip 转发给表格；empty 由 TablePro 显式实现
+// （支持父级覆盖 + 内置空态兜底）；pager 由内置 Pagination 使用。
+export const GRID_PASSTHROUGH_SLOT_NAMES = [
+  "form",
+  "toolbar",
+  "top",
+  "left",
+  "right",
+  "bottom",
+  "loading",
+  "tooltip",
+  "rowDragIcon",
+  "row-drag-icon",
+  "columnDragIcon",
+  "column-drag-icon",
+  "headerTooltip",
+  "header-tooltip",
+  "footerTooltip",
+  "footer-tooltip",
+  "asideLeft",
+  "aside-left",
+  "asideRight",
+  "aside-right",
+];
+
+// ========== vxe-grid 工具栏子插槽默认映射 ==========
+// toolbarConfig.slots 键 → TablePro 对外插槽名
+export const TOOLBAR_SUBSLOT_MAP = {
+  buttons: "toolbarButtons",
+  buttonPrefix: "toolbarButtonPrefix",
+  buttonSuffix: "toolbarButtonSuffix",
+  tools: "toolbarTools",
+  toolPrefix: "toolbarToolPrefix",
+  toolSuffix: "toolbarToolSuffix",
+};
