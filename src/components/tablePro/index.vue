@@ -81,10 +81,13 @@ import {
 import { createFilterStorageAdapter } from "./utils/filterStorage.js";
 // 过滤 popover 二次定位 + 滚动跟随
 import { useFilterPanelPosition } from "./composables/useFilterPanelPosition.js";
+// 多行省略填充行高（被 showOverflow:false 列撑高的行内，其余省略列按行高多行 + 省略号）
+import { useMultilineEllipsis } from "./composables/useMultilineEllipsis.js";
+import { MULTILINE_ELLIPSIS_OVERFLOW_CLASS } from "./utils/rowHeightEllipsis.js";
 
 // 关闭自动 inheritAttrs（避免父组件传入的未声明属性落到根 div），
 // 改由下方 gridProps 显式将这些属性透传到 <vxe-grid>；class / style 仍绑定到根元素 .table-pro
-defineOptions({ inheritAttrs: false });
+defineOptions({ name: "TablePro", inheritAttrs: false });
 
 const props = defineProps({
   // 列配置（vxe-grid columns）
@@ -313,6 +316,13 @@ const props = defineProps({
   // （vxe table 级 showHeaderOverflow='title'）。列级 showHeaderOverflow 显式配置优先级更高
   headerWrap: { type: Boolean, default: false },
 
+  // ========== 多行省略填充行高 ==========
+  // 开启后：被 showOverflow:false 列（多个块级元素的复杂 JSX / 合并单元格）撑高的行，
+  // 同一行内处于省略模式的纯文本 / 行内内容单元格按目标 td 实际高度自动换成多行，
+  // 仍放不下时在末尾显示省略号。复杂 JSX 省略单元格保持现有单行省略，不参与填充。
+  // 仅在 wrapText=false 时生效（全局换行模式下已有完整换行逻辑）。
+  multilineEllipsis: { type: Boolean, default: false },
+
   // ========== 单元格编辑：预置选项数组 ==========
   // 按列 field 索引，用于 ElSelect/ElSelectV2/ElRadio/ElCheckbox 等需要 options 的编辑控件
   // 选项项可以是标量（字符串 / 数字 / 布尔等，label 与 value 均取原值），也可以是对象
@@ -352,6 +362,7 @@ const emit = defineEmits([...FORWARD_GRID_EVENTS, ...TABLE_PRO_EVENTS]);
 const slots = useSlots();
 const attrs = useAttrs();
 const gridRef = ref();
+const rootRef = ref(null);
 
 // ========== 单元格文本换行切换 ==========
 // true：所有单元格允许文本换行（white-space: normal）；false：默认省略+悬浮提示
@@ -359,6 +370,10 @@ const wrapText = ref(false);
 const toggleWrapText = () => {
   wrapText.value = !wrapText.value;
 };
+const multilineEllipsisActive = computed(
+  () => props.multilineEllipsis && !wrapText.value,
+);
+useMultilineEllipsis({ rootRef, active: multilineEllipsisActive });
 
 // ========== 单选/多选数据收集（useSelection）==========
 // 收集 checkbox-change / radio-change 事件抛出的选中行，按 selectionKey 提取 id
@@ -2738,6 +2753,16 @@ const EXPLICIT_SLOT_NAMES = new Set([
   "pager",
   ...Object.values(TOOLBAR_SUBSLOT_MAP),
 ]);
+// buttons / toolSuffix 两个包装插槽带扩展逻辑（选中上下文 / 内置按钮），
+// 其余 4 个纯透传插槽由映射驱动，避免模板与映射表各维护一份插槽名
+const TOOLBAR_PASSTHROUGH_KEYS = Object.keys(TOOLBAR_SUBSLOT_MAP).filter(
+  (key) => key !== "buttons" && key !== "toolSuffix",
+);
+const toolbarPassthroughSlots = computed(() =>
+  TOOLBAR_PASSTHROUGH_KEYS.map((key) => TOOLBAR_SUBSLOT_MAP[key]).filter(
+    (name) => typeof slots?.[name] === "function",
+  ),
+);
 const toolbarConfig = computed(() => {
   if (!props.showToolbar) return;
   const userCfg = props.toolbarConfig || {};
@@ -2758,13 +2783,15 @@ const toolbarConfig = computed(() => {
   };
   // 用户自定义按钮走 buttons，内置「重置过滤」走 toolSuffix 插槽（右侧工具区）
   cfg.buttons = [...(userCfg.buttons || [])];
-  // 父级提供的内置工具栏子插槽默认映射；toolbarConfig.slots 显式配置优先
+  // 父级提供的内置工具栏子插槽默认映射；toolbarConfig.slots 显式配置优先。
+  // 注意：toolSuffix 若被 userCfg.slots 显式覆盖，将绕过 toolbarToolSuffix 包装插槽，
+  // 内置「换行 / 重置过滤」按钮不会渲染（保持既有边界行为，见 README）。
   const defaultSlots = {
     buttons: TOOLBAR_SUBSLOT_MAP.buttons,
     toolSuffix: TOOLBAR_SUBSLOT_MAP.toolSuffix,
   };
-  Object.entries(TOOLBAR_SUBSLOT_MAP).forEach(([key, slotName]) => {
-    if (defaultSlots[key]) return;
+  TOOLBAR_PASSTHROUGH_KEYS.forEach((key) => {
+    const slotName = TOOLBAR_SUBSLOT_MAP[key];
     if (typeof slots?.[slotName] === "function") defaultSlots[key] = slotName;
   });
   cfg.slots = {
@@ -3125,6 +3152,12 @@ const resolveValidConfig = (user) => {
 
 // render/插槽的省略可能发生在 wrapper 的子元素上，而 vxe 原生只检测 wrapper。
 // 子元素确实以省略号截断时返回完整文本，让原生 Tooltip 继续负责展示与定位。
+const getTooltipCellText = (params, wrapper) => {
+  const text =
+    params.column?.type === "html" ? wrapper.innerText : wrapper.textContent;
+  return String(text ?? "").trim() || false;
+};
+
 const resolveTooltipConfig = (user) => {
   const cfg = user || {};
   const userContentMethod = cfg.contentMethod;
@@ -3138,6 +3171,10 @@ const resolveTooltipConfig = (user) => {
       if (!wrapper || wrapper.scrollWidth > wrapper.clientWidth) {
         return customContent;
       }
+      // 多行省略填充导致的纵向截断：返回完整文本，让 vxe Tooltip 继续负责展示与定位
+      if (cell?.classList?.contains(MULTILINE_ELLIPSIS_OVERFLOW_CLASS)) {
+        return getTooltipCellText(params, wrapper);
+      }
       const hasNestedEllipsis = Array.from(wrapper.querySelectorAll("*")).some(
         (el) => {
           if (!el.textContent?.trim() || el.scrollWidth <= el.clientWidth) {
@@ -3148,9 +3185,7 @@ const resolveTooltipConfig = (user) => {
         },
       );
       if (!hasNestedEllipsis) return customContent;
-      const text =
-        params.column?.type === "html" ? wrapper.innerText : wrapper.textContent;
-      return String(text ?? "").trim() || false;
+      return getTooltipCellText(params, wrapper);
     },
   };
 };
@@ -3403,7 +3438,7 @@ const alignValidTipToCellLeft = (cell) => {
     }
     targetLeft = Math.max(margin, targetLeft);
     // style.left 是文档坐标：按「面板当前视口位置 → 目标视口位置」差值平移（兼容滚动/缩放）
-    const curLeft = parseFloat(panel.style.left);
+    const curLeft = Number.parseFloat(panel.style.left);
     if (Number.isFinite(curLeft)) {
       // 幂等：位置已正确时不写，避免自触发的 mutation 回调空转
       const newLeft = Math.round(curLeft + (targetLeft - panelRect.left));
@@ -3656,10 +3691,15 @@ defineExpose({
 
 <template>
   <div
+    ref="rootRef"
     class="table-pro"
     :class="[
       attrs.class,
-      { 'is--wrap-text': wrapText, 'is--header-wrap': props.headerWrap },
+      {
+        'is--wrap-text': wrapText,
+        'is--header-wrap': props.headerWrap,
+        'is--multiline-ellipsis': multilineEllipsisActive,
+      },
     ]"
     :style="attrs.style"
   >
@@ -3733,23 +3773,13 @@ defineExpose({
           @click="onResetAllFilter"
         />
       </template>
+      <!-- 4 个纯透传工具栏子插槽（按钮/工具区前后缀、工具区），由映射表动态生成 -->
       <template
-        v-if="slots.toolbarButtonPrefix"
-        #toolbarButtonPrefix="scope"
+        v-for="slotName in toolbarPassthroughSlots"
+        :key="`toolbar-${slotName}`"
+        #[slotName]="scope"
       >
-        <slot name="toolbarButtonPrefix" v-bind="scope" />
-      </template>
-      <template
-        v-if="slots.toolbarButtonSuffix"
-        #toolbarButtonSuffix="scope"
-      >
-        <slot name="toolbarButtonSuffix" v-bind="scope" />
-      </template>
-      <template v-if="slots.toolbarTools" #toolbarTools="scope">
-        <slot name="toolbarTools" v-bind="scope" />
-      </template>
-      <template v-if="slots.toolbarToolPrefix" #toolbarToolPrefix="scope">
-        <slot name="toolbarToolPrefix" v-bind="scope" />
+        <slot :name="slotName" v-bind="scope" />
       </template>
 
       <template #empty="scope">

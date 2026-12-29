@@ -304,6 +304,31 @@ $table-toolbar-gap: 12px;
     }
   }
 
+  // ========== 多行省略填充行高（multilineEllipsis）==========
+  // 仅对处于省略模式且为纯文本 / 行内内容的单元格生效（由 JS 标记 table-pro__cell--fill）；
+  // showOverflow:false 列作为行高来源保持自然撑高，复杂 JSX 省略单元格保持单行省略。
+  &.is--multiline-ellipsis {
+    :deep(.vxe-table:not([data-calc-col]) .vxe-body--column.table-pro__cell--fill:not(.col--active):not(.table-pro__col--no-ellipsis):not(.table-pro__col--always-edit) > .vxe-cell) {
+      height: var(--tp-fill-height) !important;
+
+      > .vxe-cell--wrapper {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: var(--tp-fill-lines, 1);
+        overflow: hidden;
+        white-space: normal !important;
+        word-break: break-word;
+        text-overflow: ellipsis;
+        max-width: 100%;
+
+        &,
+        * {
+          white-space: normal !important;
+        }
+      }
+    }
+  }
+
   &__title {
     font-size: 15px;
     font-weight: 600;

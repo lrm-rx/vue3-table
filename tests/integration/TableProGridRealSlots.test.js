@@ -179,6 +179,31 @@ describe("真实 vxe-grid 工具栏与 pager 布局", () => {
     expect(wrapper.find(".real-tools").exists()).toBe(false);
   });
 
+  it("显式覆盖 toolbarConfig.slots.toolSuffix 时接管右侧尾部，内置按钮不渲染", async () => {
+    const wrapper = await mountTable({
+      props: {
+        showToolbar: true,
+        data: ROWS,
+        columns: [{ field: "name", title: "姓名", filterType: "FilterInput" }],
+        toolbarConfig: {
+          wrapToggle: true,
+          slots: { toolSuffix: "mySuffix" },
+        },
+      },
+      slots: {
+        mySuffix: () =>
+          h("span", { class: "real-custom-tool-suffix" }, "custom-tail"),
+        toolbarToolSuffix: () =>
+          h("span", { class: "real-toolbar-tool-suffix" }, "should-not-render"),
+      },
+    });
+
+    expect(wrapper.find(".real-custom-tool-suffix").text()).toBe("custom-tail");
+    expect(wrapper.find(".real-toolbar-tool-suffix").exists()).toBe(false);
+    expect(wrapper.find(".table-pro__toggle-wrap-btn").exists()).toBe(false);
+    expect(wrapper.find(".table-pro__reset-filter-btn").exists()).toBe(false);
+  });
+
   it("父级 #toolbar 可替代内置工具栏", async () => {
     const wrapper = await mountTable({
       props: { showToolbar: true, data: ROWS },

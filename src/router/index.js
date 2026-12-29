@@ -92,6 +92,12 @@ const routes = [
         meta: { title: "自动列宽专项测试", icon: "Grid" },
       },
       {
+        path: "table-multiline-ellipsis",
+        name: "TableMultilineEllipsis",
+        component: () => import("@/views/TableMultilineEllipsisDemo.vue"),
+        meta: { title: "表格多行省略填充行高", icon: "Grid" },
+      },
+      {
         path: "md",
         name: "MdEditor",
         component: () => import("@/views/MdEditorDemo.vue"),

@@ -207,6 +207,27 @@ const columns = [
 4. 块级内容在首次渲染后**异步追加 / 展开**时，vxe 已经计算过行高，需要重新触发计算（例如 `tableRef.value?.gridRef?.recalculate?.()`，或让数据重新下发）。
 5. `showOverflow: false` 只影响该列的裁剪和行高参与；如果希望整张表所有列都换行，才使用工具栏的全局 `wrapText`（`toolbarConfig.wrapToggle: true` + 点击按钮，或调用 `toggleWrapText()`）。
 
+### 多行省略填充行高（multilineEllipsis）
+
+当某一行被 `showOverflow: false` 的列（多个块级元素的复杂 JSX、合并单元格）撑高时，其他处于省略模式的列默认仍是单行 + 省略号。开启 `multiline-ellipsis` 后，同一行内这些省略单元格会按**目标 `td` 的实际可用高度**自动显示多行，仍放不下时在末尾显示省略号：
+
+```vue
+<TablePro
+  :columns="columns"
+  :data="rows"
+  multiline-ellipsis
+/>
+```
+
+行为说明：
+
+- 只处理处于省略模式（`showOverflow` 非 `false`）且内容为**纯文本 / 行内元素**的单元格；
+- `showOverflow: false` 的列继续作为行高来源，自然撑高、不裁剪、不加省略号；
+- 未配置 `showOverflow: false` 的复杂 JSX 列（多个块级元素、flex/grid、el-tag / el-button、svg 等）保持现有**单行省略**，不参与多行填充；
+- 仅在 `wrapText=false` 时生效；开启全局换行（工具栏换行按钮）后由现有 `.is--wrap-text` 逻辑接管，本功能自动停用，切回后重新计算。工具栏换行按钮本身不受影响；
+- 悬停提示沿用列级 `showOverflow` 配置：`'tooltip'` 走 vxe tooltip（已扩展纵向截断判定），`'title'` 走原生 title，`'ellipsis'` 不显示提示；
+- 覆盖固定列、虚拟滚动与合并单元格：只扫描当前渲染/可见行，按 `td` 实际高度计算，观察器仅在功能开启时注册。默认关闭，关闭时无运行时开销。
+
 ### 表头前后缀图标与提示（headerPrefix / headerSuffix）
 
 对齐 formPro 的 `titlePrefix` / `titleSuffix` 用法，声明式配置表头标题两侧的图标与悬停提示：
@@ -1145,7 +1166,11 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 </template>
 ```
 
-`toolbarButtons` / `toolbarToolSuffix` 始终存在，其余 4 个子插槽仅在父级提供时自动映射，子插槽的 `scope`（`{ buttons, tools, $grid, $gantt, $table }`，按钮/工具区按位置携带对应字段）原样转发。`toolbarConfig.slots` 中显式配置的映射优先，例如把工具区改为自定义插槽名：
+`toolbarButtons` / `toolbarToolSuffix` 始终存在，其余 4 个子插槽仅在父级提供时自动映射，子插槽的 `scope`（`{ buttons, tools, $grid, $gantt, $table }`，按钮/工具区按位置携带对应字段）原样转发。
+
+> 命名说明：上表 6 个 `toolbarXxx` 是 TablePro 的对外插槽名，**不是 vxe-grid 原生插槽名**。组件内部通过 `toolbarConfig.slots` 将它们映射给 vxe-grid；其中 `toolbarButtons` / `toolbarToolSuffix` 是带扩展逻辑的包装插槽（分别注入选中上下文、在末尾追加内置「换行 / 重置过滤」按钮），其余 4 个为纯透传。
+
+`toolbarConfig.slots` 中显式配置的映射优先，例如把工具区改为自定义插槽名：
 
 ```vue
 <TablePro :toolbar-config="{ slots: { tools: 'myTools' } }">
@@ -1155,7 +1180,11 @@ const saveColumnConfig = async ({ id, type, storeData }) => {
 </TablePro>
 ```
 
-`buttons` 始终由 TablePro 接管为 `toolbarButtons`，其余 `toolbarConfig.slots` 中字符串引用的父级具名插槽也会一并透传。
+边界说明：
+
+- `buttons` 始终由 TablePro 接管为 `toolbarButtons`（自定义按钮请使用 `#toolbarButtons` 插槽）；其余 `toolbarConfig.slots` 中字符串引用的父级具名插槽也会一并透传。
+- 默认情况下 `toolSuffix` 指向 `toolbarToolSuffix` 包装插槽。若父级显式配置 `toolbarConfig.slots.toolSuffix`，则按其配置接管整个右侧尾部，`#toolbarToolSuffix` 包装插槽不再参与渲染，内置「换行 / 重置过滤」按钮也不会渲染，需要由父级自行提供该区域内容。
+- 使用 `#toolbar` 插槽整体替换工具栏时，TablePro 内置工具栏（含以上子插槽映射与内置按钮）都不生效。
 
 ### 单元格 / 表头插槽（具名）
 
@@ -1343,6 +1372,7 @@ const onSave = async () => {
 | `defaultColumnConfig` | Object | `{ showOverflow: 'tooltip', minWidth: 120 }` | 公共列配置 |
 | `autoColumnWidth` | Boolean \| Object | `true` | 自动列宽：未配置 `width` / `minWidth` 的列按表头标题计算最小列宽；可传对象微调（见「自动列宽」） |
 | `columnMinWidth` | Number \| String | `null` | 表级统一最小列宽（未配置宽度的列统一使用），优先级高于自动计算；支持 `120` / `'120px'` / `'10%'` |
+| `multilineEllipsis` | Boolean | `false` | 被 `showOverflow:false` 列撑高的行内，省略模式的纯文本 / 行内单元格按行高显示多行 + 省略号；复杂 JSX 省略列保持单行，`wrapText=true` 时自动停用 |
 | `editOptions` | Object | `{}` | 编辑控件选项数组（按 field 索引；项支持字符串等标量、`{label, value}` 对象及自定义字段对象） |
 | `editOptionKeys` | Object | `{ label: 'label', value: 'value' }` | 编辑选项对象字段名映射（表级兜底；列级 `editRender.fieldNames` 优先） |
 | `cellEditProps` | Object | `{}` | 编辑控件公共 props |
