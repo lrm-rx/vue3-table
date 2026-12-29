@@ -478,3 +478,30 @@ describe("TableFilterLinkFullDemo 示例按钮", () => {
     expect(requestCount(wrapper)).toBe(2);
   });
 });
+
+describe("TableFilterLinkFullDemo 空缓存刷新", () => {
+  it("清空全部条件后重新挂载：不复活默认角色，模型 / 表单 / 请求 / 图表一致为空过滤", async () => {
+    const first = await mountDemo();
+    await waitDefaultReady(first.wrapper);
+    await clickButton(first.wrapper, "清空全部条件");
+    await waitUntil(() => tableFilters(first.wrapper).role === undefined);
+    await waitUntil(() => {
+      const snapshot = readLocalSnapshot("table-filter-link-full-localStorage");
+      return snapshot && Object.keys(snapshot.filters || {}).length === 0;
+    });
+    first.wrapper.unmount();
+
+    const second = await mountDemo();
+    await waitDefaultReady(second.wrapper);
+    await settle(100);
+    expect(tableFilters(second.wrapper)).toEqual({});
+    expect(lastParams(second.wrapper).role).toBeUndefined();
+    expect(chartTip(second.wrapper)).toContain("60");
+    const checkedLabels = card(second.wrapper, 0)
+      .findAll(".el-checkbox.is-checked")
+      .map((item) => item.text().trim());
+    expect(checkedLabels).not.toContain("管理员");
+    expect(checkedLabels).not.toContain("编辑");
+    expect(checkedLabels).not.toContain("开发者");
+  });
+});

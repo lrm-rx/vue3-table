@@ -1234,6 +1234,12 @@ const buildFieldToParamKeyMap = () => {
   return m;
 };
 
+// initParam.filters 仅作为初始化默认值：先快照，再作为列默认过滤种子。
+// 不能直接读 props.initParam，否则父级每次重渲染传入新字面量对象都会让 mergedColumns
+// 失效并重新注入默认过滤，导致已清空 / 已从缓存恢复的状态被覆盖回表头。
+const initialFilterDefaults = cloneDeep(props.initParam?.filters || {});
+let columnFilterSeed = initialFilterDefaults;
+
 // ========== 合并列配置（逻辑见 utils/columns.js）==========
 // 列转换纯函数封装在 buildColumns：render/headerRender/editRender/filterType 简写
 // 等均在构建期展开；hideColumn 列在此过滤。响应式输入（props/插槽/编辑态）每次
@@ -1242,7 +1248,9 @@ const mergedColumns = computed(() =>
   buildColumns({
     columns: rawColumns.value,
     defaultColumnConfig: props.defaultColumnConfig,
-    initParam: props.initParam,
+    // 列重建时沿用最近一次生效的过滤状态作为默认注入源，避免非过滤相关的列更新
+    // 把用户已经清空 / 修改的条件重置回初始默认值。该变量刻意不做成响应式，避免循环重建列。
+    initParam: { filters: columnFilterSeed },
     slots,
     editable: props.editable,
     editOptions: props.editOptions,
@@ -1399,12 +1407,14 @@ const writeFilterStateToColumns = (state) => {
     opts[0].checked = isFilterActive(fName, data);
     for (let i = 1; i < opts.length; i += 1) opts[i].checked = false;
   });
+  columnFilterSeed = cloneDeep(next);
   return true;
 };
 
 // 同步规范过滤模型给外部（v-model:filters 更新）；状态未变时不重复 emit
 const emitFilterModel = (state) => {
   const next = cloneFilterState(state);
+  columnFilterSeed = cloneDeep(next);
   if (lastFilterModelState && isSameFilterState(next, lastFilterModelState)) return false;
   lastFilterModelState = next;
   emit("update:filters", cloneFilterState(next));

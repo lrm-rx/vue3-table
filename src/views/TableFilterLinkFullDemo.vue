@@ -129,6 +129,7 @@ const filterLinks = [
 ];
 
 const defaultFilters = { role: ["管理员", "编辑", "开发者"] };
+const tableInitParam = { filters: defaultFilters, pageSize: 8 };
 
 const buildFormFromFilters = (filters) => {
   const form = {};
@@ -562,7 +563,7 @@ onBeforeUnmount(() => {
         :request-api="fakeRequestApi"
         :pagination="true"
         :pager-config="{ pageSize: 8, pageSizes: [8, 16, 30] }"
-        :init-param="{ filters: defaultFilters, pageSize: 8 }"
+        :init-param="tableInitParam"
         :filter-storage="filterStorageConfig"
         :show-toolbar="true"
         height="auto"

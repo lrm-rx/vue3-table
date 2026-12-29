@@ -666,6 +666,8 @@ watch(filters, (next) => {
 - `getFilterState()` 读取当前规范状态；`setFilterState(state, { force?: boolean })` 程序化设置并查询；`force: true` 时相同状态也会重新查询。状态为**完整替换**：未出现的字段按不生效（清空）处理；非过滤列字段 / 空值会被忽略。若调用时列配置预取或 vxe 列尚未就绪，状态会先在组件内部排队（只保留最后一次调用），等就绪后再统一应用并触发一次查询，父级无需自行 `nextTick` 或判断实例时机。
 - `search(params?)`：可选参数版实例查询。不传参等价原 `search()`；传对象时，普通字段合并进 `searchParam`（可承载任意业务查询参数，未传的旧字段保留），可选的 `filters` 字段按规范过滤模型写回表头并高亮，然后强制发起一次查询（例如 `search({ keyword: 'abc', filters: { name: '张' } })`）。就绪前调用会排队到内部就绪后执行一次；分页 / 排序仍通过 `pageable`、排序交互或 `initParam` 管理。
 - 初始优先级：**有效 `filterStorage` 缓存 > 非空 `filters` prop > `initParam.filters` 默认值**。`filters` 为 `{}` 时仍使用 `initParam.filters` 默认值，并把默认状态通过 `update:filters` 同步给父级；`filters` 非空时视为完整初始状态。
+- `initParam.filters` 只作为**初始化默认过滤种子**（组件内快照）：父级每次重渲染传入新的 `initParam` 字面量对象，不会重新把默认过滤注入表头，也不会覆盖已清空 / 已从 `filterStorage` 恢复的状态。运行时修改过滤请使用 `v-model:filters` / `setFilterState`；需要恢复默认值请调用 `resetAllFilter` / `resetColumnFilter`。
+- 默认过滤的几种配置方式（`initParam.filters` 回填、`v-model:filters` 优先、列自身 `filters` 默认值、空 `initParam.filters` 行为）见 [TableFilterDefaultsDemo.vue](src/views/TableFilterDefaultsDemo.vue)（路由 `/table-filter-defaults`）。
 - 中文标题映射由父页面维护（TablePro 不依赖 FormPro）：用 `columns[].title` 与 `formItems[].label` 建立 `title → 表单字段` 映射，再把表单值转换为上述规范值即可。重复标题 / 空标题 / 自定义表头（`headerRender` / `slots.header`）建议显式指定映射。
 
 ### 过滤条件持久化（filterStorage）
@@ -1404,3 +1406,5 @@ const onSave = async () => {
 表单搜索 ↔ 表头过滤双向联动 + 图表统计 + 过滤条件浏览器缓存（`filterStorage`）的完整示例见 [src/views/TableFilterLinkDemo.vue](src/views/TableFilterLinkDemo.vue)（路由 `/table-filter-link`）。
 
 覆盖全部场景的综合示例见 [src/views/TableFilterLinkFullDemo.vue](src/views/TableFilterLinkFullDemo.vue)（路由 `/table-filter-link-full`）：四种过滤类型、远程 `requestApi`、默认过滤值、表单 ↔ 表头 ↔ 图表双向联动、`localStorage` / `indexedDB` / `api`（数据库接口模拟）三种持久化方案切换与刷新恢复；并演示 `setFilterState` 同值不强制不请求 vs `force: true` 重查、`search({ filters, aa })` 的普通参数合并与过滤字段回显、重挂后立即 `search` / `setFilterState` 的内部就绪等待，页面底部还有「本次修改 / 常见疑问说明」。
+
+过滤默认值的配置方式与优先级对比见 [src/views/TableFilterDefaultsDemo.vue](src/views/TableFilterDefaultsDemo.vue)（路由 `/table-filter-defaults`）。

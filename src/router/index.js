@@ -38,6 +38,12 @@ const routes = [
         meta: { title: "表单-表头过滤全场景", icon: "Grid" },
       },
       {
+        path: "table-filter-defaults",
+        name: "TableFilterDefaults",
+        component: () => import("@/views/TableFilterDefaultsDemo.vue"),
+        meta: { title: "过滤默认值配置示例", icon: "Grid" },
+      },
+      {
         path: "table-fixed",
         name: "TableFixed",
         component: () => import("@/views/TableFixedColumnDemo.vue"),
